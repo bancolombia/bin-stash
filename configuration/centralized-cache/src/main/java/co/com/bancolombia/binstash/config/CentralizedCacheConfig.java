@@ -3,8 +3,12 @@ package co.com.bancolombia.binstash.config;
 import co.com.bancolombia.binstash.CentralizedCacheFactory;
 import co.com.bancolombia.binstash.adapter.redis.RedisProperties;
 import co.com.bancolombia.binstash.adapter.redis.RedisStashFactory;
+import co.com.bancolombia.binstash.adapter.valkey.ValkeyProperties;
+import co.com.bancolombia.binstash.adapter.valkey.ValkeyStashFactory;
 import co.com.bancolombia.binstash.model.api.Stash;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,7 +23,21 @@ public class CentralizedCacheConfig {
         return new RedisProperties();
     }
 
+    @Bean
+    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    @ConfigurationProperties(prefix ="stash.valkey")
+    public ValkeyProperties valkeyProperties(){
+        return new ValkeyProperties();
+    }
+
     @Bean(name = "centralMemStashBean")
+    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    public Stash valkeyStash(ValkeyProperties valkeyProperties){
+        return ValkeyStashFactory.valkeyStash(valkeyProperties);
+    }
+
+    @Bean(name = "centralMemStashBean")
+    @ConditionalOnMissingBean(name = "hybridCentralStashBean")
     public Stash redisStash(RedisProperties redisProperties) {
         return RedisStashFactory.redisStash(redisProperties);
     }

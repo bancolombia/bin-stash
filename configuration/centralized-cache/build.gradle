@@ -1,7 +1,9 @@
 dependencies {
     api project(':bin-stash-usecase')
     api project(':bin-stash-redis')
+    implementation project(':bin-stash-valkey')
     implementation 'org.springframework.boot:spring-boot'
+    implementation 'org.springframework.boot:spring-boot-autoconfigure'
     implementation 'tools.jackson.core:jackson-databind'
     testImplementation 'org.springframework:spring-test'
     testImplementation 'com.github.codemonstur:embedded-redis:1.4.4'
