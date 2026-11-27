@@ -37,7 +37,7 @@ public class CentralizedCacheConfig {
     }
 
     @Bean(name = "centralMemStashBean")
-    @ConditionalOnMissingBean(name = "hybridCentralStashBean")
+    @ConditionalOnMissingBean(name = "centralMemStashBean")
     public Stash redisStash(RedisProperties redisProperties) {
         return RedisStashFactory.redisStash(redisProperties);
     }
