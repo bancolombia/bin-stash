@@ -11,14 +11,18 @@ import reactor.test.StepVerifier;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MemoryStringStashTest {
@@ -330,4 +334,65 @@ class MemoryStringStashTest {
                 .expectErrorMessage("Caching key cannot be null")
                 .verify();
     }
+
+    @Test
+    @DisplayName("keys() treats a dot in the glob as a literal character")
+    void keysTreatsDotAsLiteral() {
+        StepVerifier.create(
+                        stash.save("abc", TEST_VALUE)
+                                .then(stash.save("a.c", TEST_VALUE))
+                                .thenMany(stash.keys("a.c", 0))
+                                .collectList()
+                )
+                .assertNext(keys -> assertEquals(Set.of("a.c"), new HashSet<>(keys)))
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("keys() does not throw when the glob contains regex metacharacters")
+    void keysDoesNotThrowOnRegexMetacharacters() {
+        StepVerifier.create(
+                        stash.save("abc", TEST_VALUE)
+                                .then(stash.save("a(bc", TEST_VALUE))
+                                .thenMany(stash.keys("a(b*", 0))
+                                .collectList()
+                )
+                .assertNext(keys -> assertEquals(Set.of("a(bc"), new HashSet<>(keys)))
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("keys() finishes quickly on a pathological glob over many keys")
+    void keysPathologicalPatternDoesNotHang() {
+        MemoryStash large = new MemoryStash.Builder()
+                .expireAfter(60)
+                .maxSize(2000)
+                .build();
+        String thirtyA = "a".repeat(30);
+        Mono<Void> seed = Flux.range(0, 1000)
+                .concatMap(n -> large.save(thirtyA + n, TEST_VALUE))
+                .then();
+        String pattern = "((a+)+)+b";
+        assertTimeoutPreemptively(Duration.ofSeconds(1), () ->
+                StepVerifier.create(seed.thenMany(large.keys(pattern, 0)).collectList())
+                        .assertNext(List::isEmpty)
+                        .verifyComplete()
+        );
+        large.evictAll().block();
+    }
+
+    @Test
+    @DisplayName("keys() supports ? as a single-character wildcard")
+    void keysSupportsSingleCharacterWildcard() {
+        StepVerifier.create(
+                        stash.save("ab", TEST_VALUE)
+                                .then(stash.save("abc", TEST_VALUE))
+                                .then(stash.save("a-c", TEST_VALUE))
+                                .thenMany(stash.keys("a?c", 0))
+                                .collectList()
+                )
+                .assertNext(keys -> assertEquals(Set.of("abc", "a-c"), new HashSet<>(keys)))
+                .verifyComplete();
+    }
+
 }

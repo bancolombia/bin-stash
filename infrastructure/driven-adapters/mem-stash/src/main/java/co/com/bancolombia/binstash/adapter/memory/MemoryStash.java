@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
@@ -111,11 +112,11 @@ public class MemoryStash implements Stash {
     @Override
     public Flux<String> keys(String pattern, int limit) {
         long currentTime = System.currentTimeMillis();
-        String curatedPattern = StringUtils.isBlank(pattern) ? ".*" : pattern.replace("*", ".*");
+        Pattern curatedPattern = compileGlob(pattern);
         return Flux.fromStream(() -> caffeineCache.asMap().entrySet()
                 .stream()
                 .filter(e -> !e.getValue().amIExpired(currentTime))
-                .filter(e -> e.getKey().matches(curatedPattern))
+                .filter(e -> curatedPattern.matcher(e.getKey()).matches())
                 .map(Map.Entry::getKey)
                 .limit(limit <= 0 ? Integer.MAX_VALUE : limit)
         );
@@ -302,4 +303,32 @@ public class MemoryStash implements Stash {
             );
         }
     }
+
+    /**
+     * Compile a Redis-style glob to a regex: {@code *} matches any sequence,
+     * {@code ?} matches a single character, and every other character is literal.
+     * The pattern is compiled once per {@link #keys(String, int)} call.
+     */
+    static Pattern compileGlob(String pattern) {
+        if (StringUtils.isBlank(pattern)) {
+            return Pattern.compile(".*");
+        }
+        StringBuilder regex = new StringBuilder();
+        int start = 0;
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c == '*' || c == '?') {
+                if (i > start) {
+                    regex.append(Pattern.quote(pattern.substring(start, i)));
+                }
+                regex.append(c == '*' ? ".*" : ".");
+                start = i + 1;
+            }
+        }
+        if (start < pattern.length()) {
+            regex.append(Pattern.quote(pattern.substring(start)));
+        }
+        return Pattern.compile(regex.toString());
+    }
+
 }
