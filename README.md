@@ -338,6 +338,19 @@ a `boolean`.
 
 TODO: Describe and show how to build your code and run the tests.
 
+# Release
+
+Releases are made by hand from `master` (or `beta` for prereleases):
+
+1. Check that the latest `gradle.yml` run on that branch's last commit passed.
+2. In Actions, open `release-actions`, choose **Run workflow** and select the branch. Check **dry-run** to only see
+   the next version and its notes, without releasing.
+3. semantic-release computes the version from the commits since the last tag, creates the tag and publishes the GitHub
+   release. Publishing the release triggers the same workflow, which publishes the library to Maven Central and, for a
+   release from `master`, commits the new version to `gradle.properties` and `CHANGELOG.md`.
+
+Running it on any other branch fails, and a second run started while one is in progress waits for it.
+
 # Contribute
 
 TODO: Explain how other users and developers can contribute to make your code better. 
