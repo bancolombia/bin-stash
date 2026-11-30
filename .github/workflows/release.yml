@@ -17,7 +17,6 @@ permissions:
 jobs:
   semantic-release:
     if: github.event_name == 'workflow_dispatch'
-    # Two runs at once would compute the same version; the second one waits instead
     concurrency:
       group: release-${{ github.ref }}
       cancel-in-progress: false
@@ -94,7 +93,7 @@ jobs:
           push-branch: "master"
           commit-message: 'docs(version): Update version to ${{ env.RELEASE_VERSION }} [skip ci]'
           force-add: "true"
-          force-push: "false"
+          rebase: "true"
           files: CHANGELOG.md gradle.properties
           name: Release Bot
           email: release-bot@bancolombia.com.co
