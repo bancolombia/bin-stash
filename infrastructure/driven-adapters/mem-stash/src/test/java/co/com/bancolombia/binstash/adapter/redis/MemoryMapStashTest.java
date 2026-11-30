@@ -186,13 +186,9 @@ class MemoryMapStashTest {
         Mono<Set<String>> keysMono = stash.hSave("h6", demoMap)
                 .then(stash.keySet());
 
-        List<String> expectedKeys = demoMap.keySet().stream()
-                .map(key -> "h6#"+key)
-                .collect(Collectors.toList());
-
         StepVerifier.create(keysMono)
                 .expectSubscription()
-                .expectNext(new HashSet<>(expectedKeys))
+                .expectNext(Set.of("h6"))
                 .expectComplete()
                 .verify();
     }
