@@ -5,6 +5,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -22,6 +23,8 @@ public class RedisProperties {
     private int database;
     private boolean useSsl;
     private int expireTime;
+    /** Command timeout in seconds. 0 keeps Lettuce's default. */
+    private int timeout;
 
     public boolean isMasterReplica() {
         return this.hostReplicas != null && !this.hostReplicas.isEmpty();
@@ -74,6 +77,9 @@ public class RedisProperties {
 
         if (this.database > 0) {
             builder = builder.withDatabase(this.database);
+        }
+        if (this.timeout > 0) {
+            builder = builder.withTimeout(Duration.ofSeconds(this.timeout));
         }
         builder = builder.withSsl(this.useSsl);
         return builder.build();

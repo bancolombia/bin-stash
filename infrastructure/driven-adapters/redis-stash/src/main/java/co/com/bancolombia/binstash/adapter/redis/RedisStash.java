@@ -3,6 +3,7 @@ package co.com.bancolombia.binstash.adapter.redis;
 import co.com.bancolombia.binstash.model.InvalidKeyException;
 import co.com.bancolombia.binstash.model.api.Stash;
 import io.lettuce.core.KeyValue;
+import io.lettuce.core.RedisClient;
 import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
 import io.lettuce.core.SetArgs;
@@ -19,7 +20,7 @@ import java.util.Map;
 import java.util.Set;
 
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
-public class RedisStash implements Stash {
+public class RedisStash implements Stash, AutoCloseable {
 
     private static final String ERROR_KEY_MSG = "Caching key cannot be null";
     private static final String INVALID_PATTERN_MSG = "Invalid pattern for keys";
@@ -29,6 +30,10 @@ public class RedisStash implements Stash {
     private final RedisReactiveCommands<String, String> redisReactiveCommands;
 
     private final int expireAfter;
+
+    private final RedisClient redisClient;
+
+    private final AutoCloseable connection;
 
     @Override
     public Mono<String> save(String key, String value, int ttl) {
@@ -89,9 +94,10 @@ public class RedisStash implements Stash {
 
     @Override
     public Mono<Boolean> exists(String key) {
-        return this.get(key)
-                .map(r -> true)
-                .defaultIfEmpty(false);
+        if (StringUtils.isBlank(key)) {
+            return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
+        }
+        return redisReactiveCommands.exists(key).map(count -> count > 0);
     }
 
     @Override
@@ -112,7 +118,7 @@ public class RedisStash implements Stash {
 
     @Override
     public Mono<Map<String, String>> hSave(String key, Map<String, String> value) {
-        return hSave(key, value, DEFAULT_PER_KEY_EXPIRATION_SECONDS);
+        return hSave(key, value, -1);
     }
 
     @Override
@@ -128,7 +134,7 @@ public class RedisStash implements Stash {
 
     @Override
     public Mono<String> hSave(String key, String field, String value) {
-        return hSave(key, field, value, DEFAULT_PER_KEY_EXPIRATION_SECONDS);
+        return hSave(key, field, value, -1);
     }
 
     @Override
@@ -175,11 +181,8 @@ public class RedisStash implements Stash {
         if (StringUtils.isBlank(key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return redisReactiveCommands.hgetall(key).map(KeyValue::getKey)
-                    .collectList()
-                    .map(fields -> fields.toArray(new String[]{}))
-                    .flatMap(fields -> redisReactiveCommands.hdel(key, fields))
-                    .map(count -> count >= 1);
+            return redisReactiveCommands.del(key)
+                    .map(count -> count > 0);
         }
     }
 
@@ -202,8 +205,10 @@ public class RedisStash implements Stash {
         if (StringUtils.isAnyBlank(indexKey, key, value)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return redisReactiveCommands.set(key, value, SetArgs.Builder.ex(computeTtl(ttl)))
+            int computed = computeTtl(ttl);
+            return redisReactiveCommands.set(key, value, SetArgs.Builder.ex(computed))
                     .flatMap(r -> redisReactiveCommands.sadd(indexKey, key))
+                    .flatMap(r -> redisReactiveCommands.expire(indexKey, computed))
                     .map(r -> value);
         }
     }
@@ -235,6 +240,20 @@ public class RedisStash implements Stash {
                     .flatMap( unused -> redisReactiveCommands.del(key))
                     .map(count -> count == 1)
                     .defaultIfEmpty(Boolean.FALSE);
+        }
+    }
+
+    @Override
+    public void close() {
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (Exception ignored) {
+                // the client shutdown below still releases the event loop
+            }
+        }
+        if (redisClient != null) {
+            redisClient.shutdown();
         }
     }
 }

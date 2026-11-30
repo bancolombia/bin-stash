@@ -13,14 +13,14 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 public class CentralizedCacheConfig {
 
-    @Bean
+    @Bean(name = "centralizedRedisProperties")
     @ConfigurationProperties(prefix = "stash.redis")
-    public RedisProperties redisProperties() {
+    public RedisProperties centralizedRedisProperties() {
         return new RedisProperties();
     }
 
     @Bean(name = "centralMemStashBean")
-    public Stash redisStash(RedisProperties redisProperties) {
+    public Stash redisStash(@Qualifier("centralizedRedisProperties") RedisProperties redisProperties) {
         return RedisStashFactory.redisStash(redisProperties);
     }
 
