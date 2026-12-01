@@ -362,23 +362,72 @@ class MemoryStringStashTest {
     }
 
     @Test
-    @DisplayName("keys() finishes quickly on a pathological glob over many keys")
+    @DisplayName("keys() finishes quickly on a many-star glob over many keys")
     void keysPathologicalPatternDoesNotHang() {
         MemoryStash large = new MemoryStash.Builder()
                 .expireAfter(60)
                 .maxSize(2000)
                 .build();
         String thirtyA = "a".repeat(30);
-        Mono<Void> seed = Flux.range(0, 1000)
+        Flux.range(0, 1000)
                 .concatMap(n -> large.save(thirtyA + n, TEST_VALUE))
-                .then();
-        String pattern = "((a+)+)+b";
+                .then()
+                .block();
+        String pattern = "*a".repeat(8) + "*b";
         assertTimeoutPreemptively(Duration.ofSeconds(1), () ->
-                StepVerifier.create(seed.thenMany(large.keys(pattern, 0)).collectList())
-                        .assertNext(List::isEmpty)
+                StepVerifier.create(large.keys(pattern, 0).collectList())
+                        .assertNext(keys -> assertTrue(keys.isEmpty()))
                         .verifyComplete()
         );
         large.evictAll().block();
+    }
+
+    @Test
+    @DisplayName("keys() supports Redis character classes")
+    void keysSupportsCharacterClasses() {
+        stash.save("user:5abc", TEST_VALUE)
+                .then(stash.save("user:xabc", TEST_VALUE))
+                .then(stash.save("hallo", TEST_VALUE))
+                .then(stash.save("hbllo", TEST_VALUE))
+                .then(stash.save("hcllo", TEST_VALUE))
+                .block();
+        StepVerifier.create(stash.keys("user:[0-9]*", 0).collectList())
+                .assertNext(keys -> assertEquals(Set.of("user:5abc"), new HashSet<>(keys)))
+                .verifyComplete();
+        StepVerifier.create(stash.keys("user:[^x]*", 0).collectList())
+                .assertNext(keys -> assertEquals(Set.of("user:5abc"), new HashSet<>(keys)))
+                .verifyComplete();
+        StepVerifier.create(stash.keys("h[a-b]llo", 0).collectList())
+                .assertNext(keys -> assertEquals(Set.of("hallo", "hbllo"), new HashSet<>(keys)))
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("keys() supports backslash escapes in globs and classes")
+    void keysSupportsEscapes() {
+        stash.save("a*b", TEST_VALUE)
+                .then(stash.save("axb", TEST_VALUE))
+                .then(stash.save("x]y", TEST_VALUE))
+                .block();
+        StepVerifier.create(stash.keys("a\\*b", 0).collectList())
+                .assertNext(keys -> assertEquals(Set.of("a*b"), new HashSet<>(keys)))
+                .verifyComplete();
+        StepVerifier.create(stash.keys("x[\\]]y", 0).collectList())
+                .assertNext(keys -> assertEquals(Set.of("x]y"), new HashSet<>(keys)))
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("keys() lets * match a newline in the key")
+    void keysStarMatchesNewlineInKey() {
+        String key = "line1\nline2";
+        StepVerifier.create(
+                        stash.save(key, TEST_VALUE)
+                                .thenMany(stash.keys("*", 0))
+                                .collectList()
+                )
+                .assertNext(keys -> assertTrue(keys.contains(key)))
+                .verifyComplete();
     }
 
     @Test
