@@ -418,15 +418,20 @@ class MemoryStringStashTest {
     }
 
     @Test
-    @DisplayName("keys() lets * match a newline in the key")
+    @DisplayName("keys() lets * and ? match a newline in the key")
     void keysStarMatchesNewlineInKey() {
-        String key = "line1\nline2";
+        String withNewline = "line1\nline2";
         StepVerifier.create(
-                        stash.save(key, TEST_VALUE)
-                                .thenMany(stash.keys("*", 0))
+                        stash.save(withNewline, TEST_VALUE)
+                                .then(stash.save("line1line2", TEST_VALUE))
+                                .then(stash.save("unrelated", TEST_VALUE))
+                                .thenMany(stash.keys("line1?line2", 0))
                                 .collectList()
                 )
-                .assertNext(keys -> assertTrue(keys.contains(key)))
+                .assertNext(keys -> assertEquals(Set.of(withNewline), new HashSet<>(keys)))
+                .verifyComplete();
+        StepVerifier.create(stash.keys("line1*line2", 0).collectList())
+                .assertNext(keys -> assertEquals(Set.of(withNewline, "line1line2"), new HashSet<>(keys)))
                 .verifyComplete();
     }
 
