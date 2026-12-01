@@ -1,5 +1,30 @@
 # Changelog
 
+## [v2.2.1](https://github.com/bancolombia/bin-stash/tree/v2.2.1) (2026-11-30)
+
+[Full Changelog](https://github.com/bancolombia/bin-stash/compare/v2.2.0...v2.2.1)
+
+**Fixed bugs:**
+
+- fix: unreadable cached value raises NullPointerException and logs the cached value [\#79](https://github.com/bancolombia/bin-stash/issues/79)
+- chore: treat unreadable cached values as a cache miss [\#90](https://github.com/bancolombia/bin-stash/pull/90) ([luisgomez29](https://github.com/luisgomez29))
+
+**Security fixes:**
+
+- ci: harden workflows \(Codecov bash uploader, unpinned actions\) and enable private vulnerability reporting [\#87](https://github.com/bancolombia/bin-stash/issues/87)
+- ci: harden workflows against supply-chain attacks [\#91](https://github.com/bancolombia/bin-stash/pull/91) ([luisgomez29](https://github.com/luisgomez29))
+
+**Closed issues:**
+
+- perf: RedisStash.setGetAll makes one GET per set member \(N+1\) [\#85](https://github.com/bancolombia/bin-stash/issues/85)
+
+**Merged pull requests:**
+
+- chore\(deps\): update dependencies [\#99](https://github.com/bancolombia/bin-stash/pull/99) ([app-toolkit-opensource-innersource[bot]](https://github.com/apps/app-toolkit-opensource-innersource))
+- perf: batch RedisStash.setGetAll reads with MGET [\#98](https://github.com/bancolombia/bin-stash/pull/98) ([ZYZ666-RGB](https://github.com/ZYZ666-RGB))
+- docs: add the code of conduct and update the maintainers contact email [\#97](https://github.com/bancolombia/bin-stash/pull/97) ([luisgomez29](https://github.com/luisgomez29))
+- build\(deps\): bump ossf/scorecard-action from 2.5.0 to 2.6.0 [\#96](https://github.com/bancolombia/bin-stash/pull/96) ([dependabot[bot]](https://github.com/apps/dependabot))
+
 ## [v2.2.0](https://github.com/bancolombia/bin-stash/tree/v2.2.0) (2026-11-21)
 
 [Full Changelog](https://github.com/bancolombia/bin-stash/compare/v2.1.5...v2.2.0)
