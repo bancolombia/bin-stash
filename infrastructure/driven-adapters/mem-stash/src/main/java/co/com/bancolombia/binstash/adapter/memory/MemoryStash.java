@@ -6,6 +6,7 @@ import co.com.bancolombia.binstash.model.api.Stash;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
+import com.github.benmanes.caffeine.cache.RemovalCause;
 import lombok.AccessLevel;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -63,9 +64,11 @@ public class MemoryStash implements Stash {
                 throw new InvalidValueException(ERROR_VALUE_MSG);
             }
             int computed = computeTtl(ttl);
-            ConcurrentHashMap<String, Entry> fields = hashCache.get(key, k -> new ConcurrentHashMap<>());
-            value.forEach((name, item) -> fields.put(name, new Entry(item, computed)));
-            hashCache.put(key, fields);
+            hashCache.asMap().compute(key, (k, fields) -> {
+                ConcurrentHashMap<String, Entry> updated = fields == null ? new ConcurrentHashMap<>() : fields;
+                value.forEach((name, item) -> updated.put(name, new Entry(item, computed)));
+                return updated;
+            });
             return value;
         });
     }
@@ -83,9 +86,12 @@ public class MemoryStash implements Stash {
             if (StringUtils.isBlank(value)) {
                 throw new InvalidValueException(ERROR_KEY_MSG);
             }
-            ConcurrentHashMap<String, Entry> fields = hashCache.get(key, k -> new ConcurrentHashMap<>());
-            fields.put(name, new Entry(value, computeTtl(ttl)));
-            hashCache.put(key, fields);
+            Entry entry = new Entry(value, computeTtl(ttl));
+            hashCache.asMap().compute(key, (k, fields) -> {
+                ConcurrentHashMap<String, Entry> updated = fields == null ? new ConcurrentHashMap<>() : fields;
+                updated.put(name, entry);
+                return updated;
+            });
             return value;
         });
     }
@@ -166,17 +172,12 @@ public class MemoryStash implements Stash {
         if (StringUtils.isAnyBlank(key, name))
             return Mono.just(false);
         return Mono.fromSupplier(() -> {
-            ConcurrentHashMap<String, Entry> fields = hashCache.getIfPresent(key);
-            if (fields == null) {
-                return false;
-            }
-            boolean removed = fields.remove(name) != null;
-            if (fields.isEmpty()) {
-                hashCache.invalidate(key);
-            } else {
-                hashCache.put(key, fields);
-            }
-            return removed;
+            boolean[] removed = {false};
+            hashCache.asMap().computeIfPresent(key, (k, fields) -> {
+                removed[0] = fields.remove(name) != null;
+                return fields.isEmpty() ? null : fields;
+            });
+            return removed[0];
         });
     }
 
@@ -194,9 +195,9 @@ public class MemoryStash implements Stash {
     @Override
     public Mono<Boolean> evictAll() {
         return Mono.fromSupplier(() -> {
+            indexKeyMap.clear();
             caffeineCache.invalidateAll();
             hashCache.invalidateAll();
-            indexKeyMap.clear();
             return true;
         });
     }
@@ -426,9 +427,9 @@ public class MemoryStash implements Stash {
                             return currentDuration;
                         }
                     })
-                    .removalListener((String key, Entry value, com.github.benmanes.caffeine.cache.RemovalCause cause) -> {
+                    .removalListener((String key, Entry value, RemovalCause cause) -> {
                         MemoryStash stash = owner[0];
-                        if (stash != null && key != null) {
+                        if (stash != null && key != null && cause != RemovalCause.REPLACED) {
                             stash.removeKeyFromAllIndexes(key);
                         }
                     })

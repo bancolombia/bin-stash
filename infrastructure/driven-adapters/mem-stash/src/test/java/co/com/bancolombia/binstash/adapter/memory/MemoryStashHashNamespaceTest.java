@@ -11,6 +11,14 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MemoryStashHashNamespaceTest {
 
@@ -78,5 +86,48 @@ class MemoryStashHashNamespaceTest {
                 .expectNext(Map.of("name", "Ada"))
                 .expectComplete()
                 .verify(Duration.ofSeconds(1));
+    }
+    @Test
+    @DisplayName("concurrent hSave of different fields on a new hash keeps both")
+    void concurrentHSaveOfDifferentFields() throws Exception {
+        int iterations = 2_000;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < iterations; i++) {
+                String key = "h" + i;
+                CountDownLatch start = new CountDownLatch(1);
+                CountDownLatch done = new CountDownLatch(2);
+                AtomicReference<Throwable> error = new AtomicReference<>();
+                pool.execute(() -> {
+                    try {
+                        start.await();
+                        stash.hSave(key, "a", "1").block();
+                    } catch (Throwable t) {
+                        error.compareAndSet(null, t);
+                    } finally {
+                        done.countDown();
+                    }
+                });
+                pool.execute(() -> {
+                    try {
+                        start.await();
+                        stash.hSave(key, "b", "2").block();
+                    } catch (Throwable t) {
+                        error.compareAndSet(null, t);
+                    } finally {
+                        done.countDown();
+                    }
+                });
+                start.countDown();
+                assertTrue(done.await(5, TimeUnit.SECONDS), "timed out on hash " + key);
+                if (error.get() != null) {
+                    throw new AssertionError("worker failed on hash " + key, error.get());
+                }
+                assertEquals(Map.of("a", "1", "b", "2"), stash.hGetAll(key).block(),
+                        "hash " + key + " is missing a field");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

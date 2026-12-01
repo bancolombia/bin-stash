@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -101,5 +103,38 @@ class MemoryStashExpiryAndIndexTest {
                 .expectNext(false)
                 .expectComplete()
                 .verify();
+    }
+    @Test
+    @DisplayName("overwriting a set member with save keeps it in the set")
+    void overwriteWithSaveKeepsSetMembership() {
+        stash = new MemoryStash.Builder()
+                .expireAfter(60)
+                .maxSize(10)
+                .build();
+        StepVerifier.create(
+                        stash.setSave("idx", "k", "v1")
+                                .then(stash.save("k", "v2"))
+                                .thenMany(Flux.defer(() -> stash.setGetAll("idx")))
+                                .collectList()
+                )
+                .assertNext(values -> assertEquals(List.of("v2"), values))
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("overwriting a key in one set does not drop it from another")
+    void overwriteInOneSetKeepsOtherSetMembership() {
+        stash = new MemoryStash.Builder()
+                .expireAfter(60)
+                .maxSize(10)
+                .build();
+        StepVerifier.create(
+                        stash.setSave("a", "k", "v1")
+                                .then(stash.setSave("b", "k", "v2"))
+                                .thenMany(Flux.defer(() -> stash.setGetAll("a")))
+                                .collectList()
+                )
+                .assertNext(values -> assertEquals(List.of("v2"), values))
+                .verifyComplete();
     }
 }
