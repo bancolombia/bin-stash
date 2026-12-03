@@ -35,7 +35,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
 
     @Override
     public Mono<Map<String, String>> hSave(String key, Map<String, String> value) {
-        return hSave(key, value, DEFAULT_PER_KEY_EXPIRATION_SECONDS);
+        return hSave(key, value, this.expireAfter);
     }
 
     @Override
@@ -43,15 +43,15 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(key) || value == null) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.hset(key, value))
-                    .flatMap(fields -> Mono.fromFuture(glideClient.expire(key, computeTtl(ttl))))
+            return Mono.fromFuture(() -> glideClient.hset(key, value))
+                    .flatMap(fields -> Mono.fromFuture(() -> glideClient.expire(key, computeTtl(ttl))))
                     .thenReturn(value);
         }
     }
 
     @Override
     public Mono<String> hSave(String key, String field, String value) {
-        return hSave(key, field, value, DEFAULT_PER_KEY_EXPIRATION_SECONDS);
+        return hSave(key, field, value, this.expireAfter);
     }
 
     @Override
@@ -70,7 +70,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isAnyBlank(key, field)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.hget(key, field));
+            return Mono.fromFuture(() -> glideClient.hget(key, field));
         }
     }
 
@@ -79,7 +79,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.hgetall(key));
+            return Mono.fromFuture(() -> glideClient.hgetall(key));
         }
     }
 
@@ -88,7 +88,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isAnyBlank(key, field)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.hdel(key, new String[]{field}))
+            return Mono.fromFuture(() -> glideClient.hdel(key, new String[]{field}))
                     .map(count -> count == 1);
         }
     }
@@ -98,14 +98,13 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.hgetall(key))
+            return Mono.fromFuture(() -> glideClient.hgetall(key))
                     .map(Map::keySet)
                     .filter(fields -> !fields.isEmpty())
-                    .flatMap(fields -> Mono.fromFuture(
+                    .flatMap(fields -> Mono.fromFuture(() ->
                             glideClient.hdel(
                                     key, fields.toArray(new String[0])
-                            )
-                    ))
+                            )))
                     .map(count -> count >= 1)
                     .defaultIfEmpty(Boolean.FALSE);
         }
@@ -117,7 +116,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
 
-            return Mono.fromFuture(glideClient.set(key,
+            return Mono.fromFuture(() -> glideClient.set(key,
                             value,
                             SetOptions.builder()
                                     .expiry(SetOptions.Expiry.Seconds(computeTtl(ttl)))
@@ -136,13 +135,13 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.get(key));
+            return Mono.fromFuture(() -> glideClient.get(key));
         }
     }
 
     @Override
     public Mono<Set<String>> keySet() {
-        return Mono.fromFuture(glideClient.keys("*"))
+        return Mono.fromFuture(() -> glideClient.keys("*"))
                 .map(keys -> {
                     if (keys.length == 0) {
                         return new HashSet<String>();
@@ -156,22 +155,19 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(pattern)) {
             return Flux.error(new IllegalArgumentException(INVALID_PATTERN_MSG));
         }
-        final ScanOptions scanOptions = ScanOptions.builder()
-                .matchPattern(pattern)
-                .count(limit <= 0 ? Long.MAX_VALUE : (long) limit)
-                .build();
-        final int[] emitted = {0};
-        return scanRecursive("0", scanOptions, emitted, limit);
+        return Flux.defer(() -> {
+            final ScanOptions scanOptions = ScanOptions.builder()
+                    .matchPattern(pattern)
+                    .count(limit > 0 ? (long) limit : 10L)
+                    .build();
+            Flux<String> scanned = scanRecursive("0", scanOptions);
+            return limit > 0 ? scanned.take(limit) : scanned;
+        });
     }
 
-    private Flux<String> scanRecursive(
-            String cursor,
-            ScanOptions scanOptions,
-            int[] emitted,
-            int limit) {
-
+    private Flux<String> scanRecursive(String cursor, ScanOptions scanOptions) {
         return Flux.defer(() ->
-                Mono.fromFuture(glideClient.scan(cursor, scanOptions))
+                Mono.fromFuture(() -> glideClient.scan(cursor, scanOptions))
                         .flatMapMany(scanResult -> {
                             String nextCursor = String.valueOf(scanResult[0]);
                             Object[] rawKeys = (Object[]) scanResult[1];
@@ -185,15 +181,13 @@ public class ValkeyStash implements Stash, AutoCloseable {
                                 }
                             }
 
-                            emitted[0] += keys.size();
                             Flux<String> currentBatch = Flux.fromIterable(keys);
-
                             boolean finished = "0".equals(nextCursor);
-                            if (finished || emitted[0] >= limit) {
+                            if (finished) {
                                 return currentBatch;
                             }
                             return currentBatch.concatWith(
-                                    scanRecursive(nextCursor, scanOptions, emitted, limit)
+                                    scanRecursive(nextCursor, scanOptions)
                             );
                         })
         );
@@ -211,14 +205,14 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.del(new String[]{key}))
+            return Mono.fromFuture(() -> glideClient.del(new String[]{key}))
                     .map(num -> num > 0);
         }
     }
 
     @Override
     public Mono<Boolean> evictAll() {
-        return Mono.fromFuture(glideClient.flushdb())
+        return Mono.fromFuture(() -> glideClient.flushdb())
                 .map(reply -> true);
     }
 
@@ -228,7 +222,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
             return save(key, value, ttl)
-                    .flatMap(r -> Mono.fromFuture(glideClient.sadd(indexKey, new String[]{key})))
+                    .flatMap(r -> Mono.fromFuture(() -> glideClient.sadd(indexKey, new String[]{key})))
                     .map(r -> value);
         }
     }
@@ -243,7 +237,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isAnyBlank(indexKey)) {
             return Flux.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.smembers(indexKey))
+            return Mono.fromFuture(() -> glideClient.smembers(indexKey))
                     .flatMapMany(members -> {
                         if (members == null || members.isEmpty()) {
                             return Flux.empty();
@@ -253,7 +247,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
                     .flatMap(memberKey ->
                             get(memberKey)
                                     .switchIfEmpty(
-                                            Mono.fromFuture(
+                                            Mono.fromFuture(() ->
                                                     glideClient.srem(indexKey, new String[]{memberKey})
                                             ).then(Mono.empty())
                                     )
@@ -266,9 +260,9 @@ public class ValkeyStash implements Stash, AutoCloseable {
         if (StringUtils.isAnyBlank(indexKey, key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return Mono.fromFuture(glideClient.srem(indexKey, new String[]{key}))
+            return Mono.fromFuture(() -> glideClient.srem(indexKey, new String[]{key}))
                     .filter(result -> result == 1)
-                    .flatMap( unused -> Mono.fromFuture(glideClient.del(new String[]{key})))
+                    .flatMap( unused -> Mono.fromFuture(() -> glideClient.del(new String[]{key})))
                     .map(count -> count == 1)
                     .defaultIfEmpty(Boolean.FALSE);
         }

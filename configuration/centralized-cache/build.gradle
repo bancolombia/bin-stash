@@ -7,7 +7,6 @@ dependencies {
     implementation 'tools.jackson.core:jackson-databind'
     testImplementation 'org.springframework:spring-test'
     testImplementation 'org.springframework.boot:spring-boot-test'
-    testImplementation 'org.springframework.boot:spring-boot-autoconfigure'
     testImplementation 'org.assertj:assertj-core'
     testImplementation 'com.github.codemonstur:embedded-redis:1.4.4'
 }

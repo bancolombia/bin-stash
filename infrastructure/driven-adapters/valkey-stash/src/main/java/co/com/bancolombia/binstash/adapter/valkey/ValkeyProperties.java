@@ -29,11 +29,6 @@ public class ValkeyProperties {
         return this.hostReplicas != null && !this.hostReplicas.isEmpty();
     }
 
-    // Leaved for compatibility because is public method
-    public boolean isRbac() {
-        return hasValue(this.username) && hasValue(this.password);
-    }
-
     public List<NodeAddress> getAllNodeAddress(){
         List<NodeAddress> addresses = new ArrayList<>();
         addresses.add(toNodeAddress(this.host));
@@ -52,14 +47,12 @@ public class ValkeyProperties {
             builder.readFrom(ReadFrom.PREFER_REPLICA);
         }
 
-        ServerCredentials.ServerCredentialsBuilder credentials = ServerCredentials.builder();
         if (hasValue(this.password)) {
-            credentials.password(this.password);
-        }
-        if (hasValue(this.username)){
-            credentials.username(this.username);
-        }
-        if (hasValue(this.password) || hasValue(this.username)) {
+            ServerCredentials.ServerCredentialsBuilder credentials = ServerCredentials.builder()
+                    .password(this.password);
+            if (hasValue(this.username)) {
+                credentials.username(this.username);
+            }
             builder.credentials(credentials.build());
         }
 

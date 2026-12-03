@@ -39,28 +39,6 @@ class ValkeyPropertiesTest {
     }
 
     @Test
-    void shouldBeRbacWhenUsernameAndPasswordPresent() {
-        ValkeyProperties props = buildBase();
-        props.setUsername("user");
-        props.setPassword("secret");
-        assertTrue(props.isRbac());
-    }
-
-    @Test
-    void shouldNotBeRbacWhenUsernameMissing() {
-        ValkeyProperties props = buildBase();
-        props.setPassword("secret");
-        assertFalse(props.isRbac());
-    }
-
-    @Test
-    void shouldNotBeRbacWhenPasswordMissing() {
-        ValkeyProperties props = buildBase();
-        props.setUsername("user");
-        assertFalse(props.isRbac());
-    }
-
-    @Test
     void shouldReturnOnlyPrimaryAddressWhenNotMasterReplica() {
         List<NodeAddress> addresses = buildBase().getAllNodeAddress();
 
@@ -132,5 +110,27 @@ class ValkeyPropertiesTest {
         assertEquals(1, config.getAddresses().size());
         assertFalse(config.isUseTLS());
         assertNull(config.getDatabaseId());
+        assertNull(config.getCredentials());
+    }
+
+    @Test
+    void shouldApplyPasswordOnlyWhenUsernameMissing() {
+        ValkeyProperties props = buildBase();
+        props.setPassword("secret");
+
+        ServerCredentials credentials = props.glideClientConfiguration().getCredentials();
+
+        assertEquals("secret", credentials.getPassword());
+        assertNull(credentials.getUsername());
+    }
+
+    @Test
+    void shouldNotSetCredentialsWhenOnlyUsernameIsPresent() {
+        ValkeyProperties props = buildBase();
+        props.setUsername("user");
+
+        GlideClientConfiguration config = props.glideClientConfiguration();
+
+        assertNull(config.getCredentials());
     }
 }

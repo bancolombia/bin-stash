@@ -14,6 +14,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -21,6 +22,7 @@ import java.util.concurrent.ExecutionException;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -124,13 +126,30 @@ class ValkeyStashTest {
                 .thenReturn(future(finishedScan));
 
         StepVerifier.create(stash.keys("k*", 2).collectList())
-                .assertNext(keys -> {
-                    assert keys.size() >= 2;
-                })
+                .expectNext(List.of("key1", "key2"))
                 .verifyComplete();
 
         StepVerifier.create(stash.keys("k*", -1).count())
                 .expectNext(3L)
+                .verifyComplete();
+
+        StepVerifier.create(stash.keys("k*", -1).count())
+                .expectNext(3L)
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("Should cap keys scan at limit exactly")
+    void testKeysSearchRespectsLimit() {
+        Object[] pageOne = new Object[]{"42", new Object[]{"key1", "key2", "key3"}};
+        Object[] pageTwo = new Object[]{"0", new Object[]{"key4", "key5"}};
+        when(glideClient.scan(eq("0"), any(ScanOptions.class)))
+                .thenReturn(future(pageOne));
+        when(glideClient.scan(eq("42"), any(ScanOptions.class)))
+                .thenReturn(future(pageTwo));
+
+        StepVerifier.create(stash.keys("k*", 4).collectList())
+                .expectNext(List.of("key1", "key2", "key3", "key4"))
                 .verifyComplete();
     }
 
@@ -183,11 +202,13 @@ class ValkeyStashTest {
     @DisplayName("Should save map")
     void testPutMap() {
         when(glideClient.hset("keyMap", demoMap)).thenReturn(future(2L));
-        when(glideClient.expire(eq("keyMap"), any(Long.class))).thenReturn(future(true));
+        when(glideClient.expire(eq("keyMap"), eq((long) EXPIRE_AFTER))).thenReturn(future(true));
 
         StepVerifier.create(stash.hSave("keyMap", demoMap))
                 .expectNext(demoMap)
                 .verifyComplete();
+
+        verify(glideClient).expire(eq("keyMap"), eq((long) EXPIRE_AFTER));
 
         StepVerifier.create(stash.hSave("keyMap", null))
                 .expectErrorMessage("Caching key cannot be null")
@@ -198,11 +219,27 @@ class ValkeyStashTest {
     @DisplayName("Should save field in map")
     void testPutFieldMap() {
         when(glideClient.hset(eq("keyMap"), any(Map.class))).thenReturn(future(1L));
-        when(glideClient.expire(eq("keyMap"), any(Long.class))).thenReturn(future(true));
+        when(glideClient.expire(eq("keyMap"), eq((long) EXPIRE_AFTER))).thenReturn(future(true));
 
         StepVerifier.create(stash.hSave("keyMap", "location", "NJ"))
                 .expectNext("NJ")
                 .verifyComplete();
+
+        verify(glideClient).expire(eq("keyMap"), eq((long) EXPIRE_AFTER));
+    }
+
+    @Test
+    @DisplayName("Should use 300s TTL on hSave when expireAfter is zero")
+    void testHSaveFallsBackTo300WhenExpireAfterIsZero() {
+        ValkeyStash stashWithDefaultTtl = new ValkeyStash(glideClient, 0);
+        when(glideClient.hset("keyMap", demoMap)).thenReturn(future(2L));
+        when(glideClient.expire(eq("keyMap"), eq(300L))).thenReturn(future(true));
+
+        StepVerifier.create(stashWithDefaultTtl.hSave("keyMap", demoMap))
+                .expectNext(demoMap)
+                .verifyComplete();
+
+        verify(glideClient).expire(eq("keyMap"), eq(300L));
     }
 
     @Test
@@ -276,6 +313,14 @@ class ValkeyStashTest {
         StepVerifier.create(stash.setGetAll(TEST_INDEX_KEY))
                 .expectNext(TEST_VALUE)
                 .verifyComplete();
+
+        verify(glideClient, never()).srem(TEST_INDEX_KEY, new String[]{"key1"});
+
+        StepVerifier.create(stash.setGetAll(TEST_INDEX_KEY))
+                .expectNext(TEST_VALUE)
+                .verifyComplete();
+
+        verify(glideClient, never()).srem(TEST_INDEX_KEY, new String[]{"key1"});
     }
 
     @Test
@@ -322,6 +367,8 @@ class ValkeyStashTest {
 
         StepVerifier.create(stash.setGetAll(TEST_INDEX_KEY))
                 .verifyComplete();
+
+        verify(glideClient).srem(TEST_INDEX_KEY, new String[]{"key1"});
     }
 
     @Test
@@ -351,5 +398,18 @@ class ValkeyStashTest {
     void testClose() throws ExecutionException {
         stash.close();
         verify(glideClient).close();
+    }
+
+    @Test
+    @DisplayName("Should not run Valkey command until the Mono is subscribed")
+    void testEvictAllIsLazyUntilSubscribe() {
+        stash.evictAll();
+        verify(glideClient, never()).flushdb();
+
+        when(glideClient.flushdb()).thenReturn(future("OK"));
+        StepVerifier.create(stash.evictAll())
+                .expectNext(true)
+                .verifyComplete();
+        verify(glideClient).flushdb();
     }
 }
