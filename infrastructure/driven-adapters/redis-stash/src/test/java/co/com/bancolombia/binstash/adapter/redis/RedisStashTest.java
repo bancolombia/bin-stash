@@ -55,7 +55,8 @@ class RedisStashTest {
 
     @AfterEach
     void after() {
-        this.stash.evictAll().subscribe();
+        this.stash.evictAll().block();
+        this.stash.close();
     }
 
 //    @Test

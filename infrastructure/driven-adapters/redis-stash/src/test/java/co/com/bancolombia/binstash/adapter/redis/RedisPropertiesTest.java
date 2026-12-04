@@ -172,6 +172,16 @@ class RedisPropertiesTest {
     }
 
     @Test
+    void shouldApplyTimeoutWhenGreaterThanZero() {
+        RedisProperties props = buildBase();
+        props.setTimeout(15);
+
+        RedisURI uri = props.getPrimaryURI();
+
+        assertEquals(java.time.Duration.ofSeconds(15), uri.getTimeout());
+    }
+
+    @Test
     void shouldEnableSslWhenUseSslIsTrue() {
         RedisProperties props = buildBase();
         props.setUseSsl(true);
