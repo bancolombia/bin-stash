@@ -1,0 +1,5 @@
+dependencies {
+    implementation project(':bin-stash-model')
+    implementation 'org.apache.commons:commons-lang3'
+    implementation 'io.valkey:valkey-glide:2.6.0'
+}

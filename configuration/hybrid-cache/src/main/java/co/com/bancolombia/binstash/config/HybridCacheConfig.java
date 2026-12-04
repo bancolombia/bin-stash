@@ -7,14 +7,18 @@ import co.com.bancolombia.binstash.SingleTierObjectCacheUseCase;
 import co.com.bancolombia.binstash.adapter.memory.MemoryStash;
 import co.com.bancolombia.binstash.adapter.redis.RedisProperties;
 import co.com.bancolombia.binstash.adapter.redis.RedisStashFactory;
+import co.com.bancolombia.binstash.adapter.valkey.ValkeyProperties;
+import co.com.bancolombia.binstash.adapter.valkey.ValkeyStashFactory;
 import co.com.bancolombia.binstash.model.api.MapCache;
 import co.com.bancolombia.binstash.model.api.ObjectCache;
 import co.com.bancolombia.binstash.model.api.Stash;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
@@ -24,6 +28,13 @@ public class HybridCacheConfig {
     @ConfigurationProperties(prefix = "stash.redis")
     public RedisProperties redisProperties() {
         return new RedisProperties();
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    @ConfigurationProperties(prefix ="stash.valkey")
+    public ValkeyProperties valkeyProperties(){
+        return new ValkeyProperties();
     }
 
     @Bean(name = "hybridMemStashBean")
@@ -36,6 +47,13 @@ public class HybridCacheConfig {
     }
 
     @Bean(name = "hybridCentralStashBean")
+    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    public Stash valkeyStash(ValkeyProperties valkeyProperties){
+        return ValkeyStashFactory.valkeyStash(valkeyProperties);
+    }
+
+    @Bean(name = "hybridCentralStashBean")
+    @ConditionalOnMissingBean(name = "hybridCentralStashBean")
     public Stash redisStash(RedisProperties redisProperties) {
         return RedisStashFactory.redisStash(redisProperties);
     }
@@ -48,9 +66,9 @@ public class HybridCacheConfig {
     }
 
     @Bean(name = "hybridCentralObjCacheBean")
-    public <V> ObjectCache<V> centralizedObjectCache(@Qualifier("hybridCentralStashBean") Stash redisStash,
+    public <V> ObjectCache<V> centralizedObjectCache(@Qualifier("hybridCentralStashBean") Stash cacheStash,
                                                  ObjectMapper objectMapper) {
-        return new SingleTierObjectCacheUseCase<>(redisStash,
+        return new SingleTierObjectCacheUseCase<>(cacheStash,
                 new SerializatorHelper<>(objectMapper));
     }
 
@@ -60,8 +78,8 @@ public class HybridCacheConfig {
     }
 
     @Bean(name = "hybridCentralMapCacheBean")
-    public MapCache centralizedMapCache(@Qualifier("hybridCentralStashBean") Stash redisStash) {
-        return new SingleTierMapCacheUseCase(redisStash);
+    public MapCache centralizedMapCache(@Qualifier("hybridCentralStashBean") Stash cacheStash) {
+        return new SingleTierMapCacheUseCase(cacheStash);
     }
 
     @Bean

@@ -10,8 +10,8 @@
 
 Library for caching data:
 
-- In memory (using Caffeine) or with a centralized cache (Redis using Lettuce Reactive) making a single tier cache.
-- Or using both as a two tier stage cache.
+- In memory (using Caffeine) or with a centralized cache (Redis via Lettuce Reactive, or Valkey via [Valkey Glide](https://github.com/valkey-io/valkey-glide)) as a single tier cache.
+- Or using both as a two tier stage cache (local + centralized).
 
 # How to use
 
@@ -32,7 +32,7 @@ dependencies {
 }
 ```
 
-For a centralized (redis) cache only
+For a centralized cache only (Redis or Valkey)
 
 ```gradle
 dependencies {
@@ -40,7 +40,7 @@ dependencies {
 }
 ```
 
-For an hybrid (local and centralized) cache
+For a hybrid cache (local memory + centralized Redis or Valkey)
 
 ```gradle
 dependencies {
@@ -50,6 +50,8 @@ dependencies {
 
 2. Supported Configuration
 
+Centralized and hybrid modules use **either** Redis **or** Valkey for the remote tier. If `stash.valkey.host` is set, Valkey is used and Redis settings are ignored for that tier. Otherwise, configure `stash.redis` as usual.
+
 ```yaml
 stash:
   memory:
@@ -57,29 +59,45 @@ stash:
     maxSize: 10_000
   redis:
     host: myredis.host
-    # Only when connecting to a master/replica
-    #replicas: replica.myredis.host, replica2.myredis.host
+    # Master/replica (optional): comma-separated replica hosts
+    #host-replicas: replica.myredis.host, replica2.myredis.host
     port: 6379
     database: 0
-    # for rbac access
+    username: myuser
+    password: mypwd
+    useSsl: true
+    expireTime: 3600 # 1 hour
+  valkey:
+    host: myvalkey.host
+    #host-replicas: replica.myvalkey.host, replica2.myvalkey.host
+    port: 6379
+    database: 0
     username: myuser
     password: mypwd
     useSsl: true
     expireTime: 3600 # 1 hour
 ```
 
-| Configuration           | Description                                                                                                                                                                                                                               |
--------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-| stash.memory.maxSize    | maximum allowed bytes to store in memory cache                                                                                                                                                                                            |
-| stash.memory.expireTime | set maximum time to hold keys in cache (in seconds).<br/> If not defined, a value of 300 seconds is used as default.<br/>Note that `save()` methods that receive a TTL argument, will ignore such value if its greater than `expireTime`. |
-| stash.redis.host        | host to connect to (when connecting to a master-replica cluster this is the master host)                                                                                                                                                  |
-| stash.redis.replicas    | host names of replicas, comma separated. (when connecting to a master-replica cluster)                                                                                                                                                    |
-| stash.redis.port        | redis port (when connecting to master-replicas will use same port for all hosts)                                                                                                                                                          |
-| stash.redis.database    | database number to use on single node (0 default)                                                                                                                                                                                         |
-| stash.redis.username    | username (when using RBAC)                                                                                                                                                                                                                |
-| stash.redis.password    | password when using AUTH or RBAC                                                                                                                                                                                                          |
-| stash.redis.useSsl      | true or false. Indicates the client to connect to redis via secure connection                                                                                                                                                             |
-| stash.redis.expireTime  | default TTL time (in seconds) to hold every key stored in redis. If this parameter is not defined a default value of 300 seconds is used. This value can be overriden for an specific key, with the TTL argument in the `save()` methods. |
+| Configuration | Description |
+|---------------|-------------|
+| stash.memory.maxSize | Maximum allowed bytes to store in memory cache |
+| stash.memory.expireTime | Maximum time to hold keys in memory (seconds). Default 300 if omitted. Note: `save()` TTL arguments may be capped by this value depending on tier behaviour. |
+| stash.redis.host | Redis host (master host when using replicas). Used when Valkey is not configured. |
+| stash.redis.host-replicas | Comma-separated replica hostnames. When set, reads prefer replicas (Lettuce master/replica). |
+| stash.redis.port | Port for Redis nodes (default port applies to all hosts unless `host` or a replica entry includes `host:port`). |
+| stash.redis.database | Redis logical database (0 default). |
+| stash.redis.username | Username for RBAC. |
+| stash.redis.password | Password for AUTH or RBAC. |
+| stash.redis.useSsl | Use TLS to connect to Redis. |
+| stash.redis.expireTime | Default TTL in seconds for keys in Redis. Default 300. Override per key via `save()` TTL argument. |
+| stash.valkey.host | Valkey host. When present, centralized/hybrid use Valkey instead of Redis. |
+| stash.valkey.host-replicas | Comma-separated replica hostnames. Glide uses `PREFER_REPLICA` when this is set. |
+| stash.valkey.port | Port for Valkey nodes (same rules as `stash.redis.port`). |
+| stash.valkey.database | Valkey logical database (0 default). |
+| stash.valkey.username | Username for authentication. |
+| stash.valkey.password | Password for authentication. |
+| stash.valkey.useSsl | Use TLS to connect to Valkey. |
+| stash.valkey.expireTime | Default TTL in seconds for keys in Valkey. Default 300. Override per key via `save()` TTL argument. |
 
 3. Usage
 
@@ -229,8 +247,8 @@ Saves a key-value pair in a set identified by `indexKey`, using the default TTL 
 Retrieves all values from the set identified by `indexKey`. Automatically filters out expired keys.
 
 > ⚠️ **Performance Warning**: This method has O(N) time complexity, where N is the number of members in the set. It
-> iterates through every member and fetches its value, resulting in multiple round-trips to Redis (`SMEMBERS`, then `GET`
-> or `GET` + `SREM` for each key). For large sets, this can cause high latency and increased load on Redis due to many
+> iterates through every member and fetches its value, resulting in multiple round-trips to the server (`SMEMBERS`, then `GET`
+> or `GET` + `SREM` for each key). For large sets, this can cause high latency and increased load on the remote cache due to many
 > sequential calls.
 
 **Parameters:**
@@ -298,12 +316,12 @@ Set operations are ideal for:
 - **Task Lists**: Organize tasks by project or user
 - **Temporary Collections**: Any scenario where you need to group related data with independent expiration times
 
-### How it works with Redis
+### How it works with Redis or Valkey
 
-When using centralized (Redis) or hybrid cache:
+When using centralized (Redis or Valkey) or hybrid cache:
 
-- The `indexKey` is stored as a Redis SET containing all keys in the collection
-- Each `key` is stored as a regular Redis key with its own value and TTL
+- The `indexKey` is stored as a SET containing all keys in the collection
+- Each `key` is stored as a regular key with its own value and TTL
 - `setGetAll` automatically cleans up expired keys from the set
 - `setRemove` removes both the individual key and its reference from the set
 
