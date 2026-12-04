@@ -91,7 +91,7 @@ public interface MapCache {
 
     /**
      * Gets a set of keys currently stored that match a given a pattern.
-     * @param pattern pattern to match keys against
+     * @param pattern Redis-style glob to match keys against ({@code *}, {@code ?}, {@code [abc]}, {@code [^a]}, {@code [a-z]}, and backslash escapes)
      * @param limit maximum number of keys to return
      * @return Set o f keys
      */
