@@ -199,13 +199,14 @@ class DoubleTierMapCacheUseCaseTest {
 
     @SneakyThrows
     @Test
-    @DisplayName("Miss map field from local cache, sync downstream")
+    @DisplayName("Miss map field from local cache, sync downstream into an existing local map")
     void testGetField2() {
 
         when(localCache.getMap(anyString(), anyString())).thenReturn(Mono.empty());
         when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
         when(centralizedCache.getMap(anyString(), anyString())).thenReturn(Mono.just("NY"));
         when(ruleEvaluatorUseCase.evalForDownstreamSync(anyString())).thenReturn(true);
+        when(localCache.existsMap("pparker")).thenReturn(Mono.just(true));
         when(localCache.saveMap(anyString(), anyString(), anyString())).thenReturn(Mono.just("NY"));
 
         StepVerifier.create(cache.getMap("pparker", "city"))
@@ -218,6 +219,24 @@ class DoubleTierMapCacheUseCaseTest {
 
         verify(centralizedCache).getMap("pparker", "city");
         verify(localCache).saveMap("pparker", "city", "NY");
+    }
+
+    @Test
+    @DisplayName("Miss map field from local cache, do not create a partial local map")
+    void testGetFieldDoesNotCreatePartialLocalMap() {
+        when(localCache.getMap(anyString(), anyString())).thenReturn(Mono.empty());
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(centralizedCache.getMap(anyString(), anyString())).thenReturn(Mono.just("NY"));
+        when(ruleEvaluatorUseCase.evalForDownstreamSync(anyString())).thenReturn(true);
+        when(localCache.existsMap("pparker")).thenReturn(Mono.just(false));
+
+        StepVerifier.create(cache.getMap("pparker", "city"))
+                .expectNext("NY")
+                .verifyComplete();
+
+        verify(localCache, timeout(1000)).existsMap("pparker");
+        verify(localCache, after(200).never()).saveMap(anyString(), anyString(), anyString());
+        verify(localCache, never()).saveMap(anyString(), anyString(), anyString(), anyInt());
     }
 
     @SneakyThrows

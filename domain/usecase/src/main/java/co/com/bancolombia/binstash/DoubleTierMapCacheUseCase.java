@@ -50,8 +50,12 @@ public class DoubleTierMapCacheUseCase implements MapCache {
                 Mono.just(ruleEvaluatorUseCase.evalForUpstreamSync(key))
                     .filter(shouldFetchFromDist -> shouldFetchFromDist)
                     .flatMap(shouldFetch -> this.centralizedCache.getMap(key, field)
+                        // A single field must not create the local map: a later getMap(key) would find that
+                        // partial map and never ask the centralized cache for the other fields.
                         .doOnNext(next -> HybridSync.downstream(ruleEvaluatorUseCase, key,
-                                () -> this.localCache.saveMap(key, field, next))))
+                                () -> this.localCache.existsMap(key)
+                                        .filter(localMapExists -> localMapExists)
+                                        .flatMap(localMapExists -> this.localCache.saveMap(key, field, next)))))
             ));
     }
 
