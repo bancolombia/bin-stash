@@ -50,24 +50,29 @@ class RedisStashTest {
 
         this.stash = RedisStashFactory.redisStash(properties);
 
-        this.stash.evictAll();
+        this.stash.evictAll().block();
     }
 
     @AfterEach
     void after() {
-        this.stash.evictAll().subscribe();
+        this.stash.evictAll().block();
+        this.stash.close();
     }
 
 //    @Test
     @DisplayName("Should create instance with defaults")
     void testCreateWithDefaults() {
-        assertNotNull(RedisStashFactory.redisStash(properties));
+        try (RedisStash created = RedisStashFactory.redisStash(properties)) {
+            assertNotNull(created);
+        }
     }
 
     @Test
     @DisplayName("Should create instance with all props setted")
     void testCreateManual() {
-        assertNotNull(RedisStashFactory.redisStash(properties));
+        try (RedisStash created = RedisStashFactory.redisStash(properties)) {
+            assertNotNull(created);
+        }
     }
 
     @Test
@@ -78,7 +83,9 @@ class RedisStashTest {
         mrProperties.setHost("localhost");
         mrProperties.setHostReplicas("localhost");
         mrProperties.setPort(16379);
-        assertNotNull(RedisStashFactory.redisStash(mrProperties));
+        try (RedisStash created = RedisStashFactory.redisStash(mrProperties)) {
+            assertNotNull(created);
+        }
     }
 
 

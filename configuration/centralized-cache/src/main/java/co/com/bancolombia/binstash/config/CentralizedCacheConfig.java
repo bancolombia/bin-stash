@@ -13,14 +13,17 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 public class CentralizedCacheConfig {
 
-    @Bean
+    // "redisProperties" is kept as an alias so applications that inject this bean by its old name keep working.
+    // Only this module declares the alias: if HybridCacheConfig declared it too, loading both configurations
+    // would fail with a duplicate bean definition.
+    @Bean(name = {"centralizedRedisProperties", "redisProperties"})
     @ConfigurationProperties(prefix = "stash.redis")
-    public RedisProperties redisProperties() {
+    public RedisProperties centralizedRedisProperties() {
         return new RedisProperties();
     }
 
     @Bean(name = "centralMemStashBean")
-    public Stash redisStash(RedisProperties redisProperties) {
+    public Stash redisStash(@Qualifier("centralizedRedisProperties") RedisProperties redisProperties) {
         return RedisStashFactory.redisStash(redisProperties);
     }
 

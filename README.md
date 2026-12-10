@@ -58,7 +58,7 @@ stash:
   redis:
     host: myredis.host
     # Only when connecting to a master/replica
-    #replicas: replica.myredis.host, replica2.myredis.host
+    #hostReplicas: replica.myredis.host, replica2.myredis.host
     port: 6379
     database: 0
     # for rbac access
@@ -73,13 +73,17 @@ stash:
 | stash.memory.maxSize    | maximum allowed bytes to store in memory cache                                                                                                                                                                                            |
 | stash.memory.expireTime | set maximum time to hold keys in cache (in seconds).<br/> If not defined, a value of 300 seconds is used as default.<br/>Note that `save()` methods that receive a TTL argument, will ignore such value if its greater than `expireTime`. |
 | stash.redis.host        | host to connect to (when connecting to a master-replica cluster this is the master host)                                                                                                                                                  |
-| stash.redis.replicas    | host names of replicas, comma separated. (when connecting to a master-replica cluster)                                                                                                                                                    |
+| stash.redis.hostReplicas | host names of replicas, comma separated. (when connecting to a master-replica cluster). The previous `stash.redis.replicas` name is not bound and is ignored.                                                                               |
+| stash.redis.timeout     | optional command timeout as a `java.time.Duration`, for example `500ms` or `2s`. When omitted, Lettuce's default (60 seconds) is used.                                                                                                                                                 |
 | stash.redis.port        | redis port (when connecting to master-replicas will use same port for all hosts)                                                                                                                                                          |
 | stash.redis.database    | database number to use on single node (0 default)                                                                                                                                                                                         |
 | stash.redis.username    | username (when using RBAC)                                                                                                                                                                                                                |
 | stash.redis.password    | password when using AUTH or RBAC                                                                                                                                                                                                          |
 | stash.redis.useSsl      | true or false. Indicates the client to connect to redis via secure connection                                                                                                                                                             |
 | stash.redis.expireTime  | default TTL time (in seconds) to hold every key stored in redis. If this parameter is not defined a default value of 300 seconds is used. This value can be overriden for an specific key, with the TTL argument in the `save()` methods. |
+
+> **Warning:** `evictAll()` runs Redis `FLUSHDB` and deletes every key in the configured database, including keys written by other applications that share it.
+
 
 3. Usage
 

@@ -1,6 +1,7 @@
 package co.com.bancolombia.binstash;
 
 import co.com.bancolombia.binstash.adapter.redis.RedisProperties;
+import co.com.bancolombia.binstash.adapter.redis.RedisStash;
 import co.com.bancolombia.binstash.config.HybridCacheConfig;
 import org.junit.jupiter.api.*;
 import redis.embedded.RedisServer;
@@ -45,7 +46,9 @@ class HybridCacheConfigTest {
     @Test
     @DisplayName("Create object redis stash")
     void createRedisStash() {
-        assertNotNull(config.redisStash(redisProperties));
+        try (RedisStash stash = (RedisStash) config.redisStash(redisProperties)) {
+            assertNotNull(stash);
+        }
     }
 
     @Test
@@ -57,7 +60,9 @@ class HybridCacheConfigTest {
     @Test
     @DisplayName("Create map redis cache")
     void createMapDistrStash() {
-        assertNotNull(config.centralizedMapCache(config.redisStash(redisProperties)));
+        try (RedisStash stash = (RedisStash) config.redisStash(redisProperties)) {
+            assertNotNull(config.centralizedMapCache(stash));
+        }
     }
 
     @Test
@@ -69,19 +74,23 @@ class HybridCacheConfigTest {
     @Test
     @DisplayName("Create object redis cache")
     void createObjectDistrStash() {
-        assertNotNull(config.centralizedObjectCache(config.redisStash(redisProperties),
-                new ObjectMapper()));
+        try (RedisStash stash = (RedisStash) config.redisStash(redisProperties)) {
+            assertNotNull(config.centralizedObjectCache(stash, new ObjectMapper()));
+        }
     }
 
     @Test
     @DisplayName("Create factory")
     void createFactory() {
-        assertNotNull(config.hybridCacheFactory(
-                config.localObjectCache(config.memStash(30, 1_000), new ObjectMapper()),
-                config.centralizedObjectCache(config.redisStash(redisProperties), new ObjectMapper()),
-                config.localMapCache(config.memStash(30, 1_000)),
-                config.centralizedMapCache(config.redisStash(redisProperties))
-                )
-        );
+        try (RedisStash objectStash = (RedisStash) config.redisStash(redisProperties);
+             RedisStash mapStash = (RedisStash) config.redisStash(redisProperties)) {
+            assertNotNull(config.hybridCacheFactory(
+                    config.localObjectCache(config.memStash(30, 1_000), new ObjectMapper()),
+                    config.centralizedObjectCache(objectStash, new ObjectMapper()),
+                    config.localMapCache(config.memStash(30, 1_000)),
+                    config.centralizedMapCache(mapStash)
+                    )
+            );
+        }
     }
 }

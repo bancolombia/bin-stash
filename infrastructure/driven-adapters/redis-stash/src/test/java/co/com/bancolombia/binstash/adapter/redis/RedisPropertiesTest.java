@@ -1,10 +1,12 @@
 package co.com.bancolombia.binstash.adapter.redis;
 
 import io.lettuce.core.RedisURI;
+
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -169,6 +171,16 @@ class RedisPropertiesTest {
         RedisURI uri = props.getPrimaryURI();
 
         assertEquals(0, uri.getDatabase());
+    }
+
+    @Test
+    void shouldApplyTimeoutWhenGreaterThanZero() {
+        RedisProperties props = buildBase();
+        props.setTimeout(Duration.ofSeconds(15));
+
+        RedisURI uri = props.getPrimaryURI();
+
+        assertEquals(java.time.Duration.ofSeconds(15), uri.getTimeout());
     }
 
     @Test

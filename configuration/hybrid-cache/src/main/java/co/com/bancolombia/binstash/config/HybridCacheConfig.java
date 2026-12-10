@@ -20,9 +20,9 @@ import tools.jackson.databind.ObjectMapper;
 @Configuration
 public class HybridCacheConfig {
 
-    @Bean
+    @Bean(name = "hybridRedisProperties")
     @ConfigurationProperties(prefix = "stash.redis")
-    public RedisProperties redisProperties() {
+    public RedisProperties hybridRedisProperties() {
         return new RedisProperties();
     }
 
@@ -36,7 +36,7 @@ public class HybridCacheConfig {
     }
 
     @Bean(name = "hybridCentralStashBean")
-    public Stash redisStash(RedisProperties redisProperties) {
+    public Stash redisStash(@Qualifier("hybridRedisProperties") RedisProperties redisProperties) {
         return RedisStashFactory.redisStash(redisProperties);
     }
 
