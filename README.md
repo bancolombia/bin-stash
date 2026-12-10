@@ -316,6 +316,8 @@ When using the cache in hybrid mode (two tier cache), requests works as describe
 1. When a lookup misses local cache, and upstream sync is allowed, bin-stash tries to lookup in the centralized cache.
 2. If the lookup operation in the centralized cache hits a key, then return the value. Also if downtream sync
    is allowed, the key-value is replicated in local cache.
+   `getMap(key, field)` is an exception: a single map field is never copied into the local map, because it could
+   create a partial local map that a later `getMap(key)` would return without the other fields.
 3. Sets (`setGetAll`) are the exception: the centralized cache returns only the values, not the member keys, so the
    set is not replicated in local cache and every local miss reads the centralized set.
 
@@ -323,6 +325,10 @@ When using the cache in hybrid mode (two tier cache), requests works as describe
 
 1. Writes are performed in local cache, and if upstream sync is allowed, bin-stash tries to write key-value in the
    centralized cache, given this key doesn't previously exists.
+   `saveMap(key, field, value)` is an exception: when upstream sync is allowed for the key, the field is written to
+   the centralized cache (only if it is absent there) and the local map is dropped, so the next `getMap(key)` reloads
+   the whole map. This write runs inline, so a centralized failure is returned to the caller. When upstream sync is
+   not allowed, the field is written to the local cache only.
 
 **EVICT operation**
 
