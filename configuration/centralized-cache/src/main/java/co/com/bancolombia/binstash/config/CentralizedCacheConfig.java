@@ -8,7 +8,7 @@ import co.com.bancolombia.binstash.adapter.valkey.ValkeyStashFactory;
 import co.com.bancolombia.binstash.model.api.Stash;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,14 +24,15 @@ public class CentralizedCacheConfig {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    @ConditionalOnExpression("'${stash.valkey.host:}'.trim().length() > 0")
     @ConfigurationProperties(prefix ="stash.valkey")
     public ValkeyProperties valkeyProperties(){
         return new ValkeyProperties();
     }
 
     @Bean(name = "centralMemStashBean")
-    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    @ConditionalOnExpression("'${stash.valkey.host:}'.trim().length() > 0")
+    @ConditionalOnMissingBean(name = "centralMemStashBean")
     public Stash valkeyStash(ValkeyProperties valkeyProperties){
         return ValkeyStashFactory.valkeyStash(valkeyProperties);
     }

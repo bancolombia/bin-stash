@@ -18,7 +18,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
@@ -31,7 +31,7 @@ public class HybridCacheConfig {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    @ConditionalOnExpression("'${stash.valkey.host:}'.trim().length() > 0")
     @ConfigurationProperties(prefix ="stash.valkey")
     public ValkeyProperties valkeyProperties(){
         return new ValkeyProperties();
@@ -47,7 +47,8 @@ public class HybridCacheConfig {
     }
 
     @Bean(name = "hybridCentralStashBean")
-    @ConditionalOnProperty(prefix = "stash.valkey", name = "host")
+    @ConditionalOnExpression("'${stash.valkey.host:}'.trim().length() > 0")
+    @ConditionalOnMissingBean(name = "hybridCentralStashBean")
     public Stash valkeyStash(ValkeyProperties valkeyProperties){
         return ValkeyStashFactory.valkeyStash(valkeyProperties);
     }

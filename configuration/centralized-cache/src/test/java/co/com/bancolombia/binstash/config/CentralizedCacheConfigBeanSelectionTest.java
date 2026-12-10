@@ -68,6 +68,21 @@ class CentralizedCacheConfigBeanSelectionTest {
     }
 
     @Test
+    @DisplayName("Should wire Redis when stash.valkey.host is empty")
+    void shouldUseRedisWhenValkeyHostIsEmpty() {
+        contextRunner
+                .withPropertyValues(
+                        "stash.valkey.host=",
+                        "stash.redis.host=localhost",
+                        "stash.redis.port=" + EMBEDDED_REDIS_PORT
+                )
+                .run(context -> {
+                    assertInstanceOf(RedisStash.class, context.getBean("centralMemStashBean"));
+                    assertFalse(context.containsBean("valkeyProperties"));
+                });
+    }
+
+    @Test
     @DisplayName("Should prefer Valkey over Redis when stash.valkey.host is set")
     void shouldUseValkeyWhenValkeyHostIsConfigured() {
         ValkeyStash valkeyStash = mock(ValkeyStash.class);

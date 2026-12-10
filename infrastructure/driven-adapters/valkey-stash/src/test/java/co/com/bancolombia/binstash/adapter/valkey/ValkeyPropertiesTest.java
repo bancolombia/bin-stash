@@ -83,6 +83,56 @@ class ValkeyPropertiesTest {
     }
 
     @Test
+    void shouldParseBracketedIpv6WithPort() {
+        ValkeyProperties props = buildBase();
+        props.setHost("[::1]:6380");
+        props.setPort(6379);
+
+        NodeAddress address = props.getAllNodeAddress().get(0);
+
+        assertEquals("::1", address.getHost());
+        assertEquals(6380, address.getPort());
+    }
+
+    @Test
+    void shouldTreatUnbracketedIpv6AsHostWithoutEmbeddedPort() {
+        ValkeyProperties props = buildBase();
+        props.setHost("::1");
+        props.setPort(6379);
+
+        NodeAddress address = props.getAllNodeAddress().get(0);
+
+        assertEquals("::1", address.getHost());
+        assertEquals(6379, address.getPort());
+    }
+
+    @Test
+    void shouldUseGlideDefaultPortWhenPropertyPortIsZero() {
+        ValkeyProperties props = buildBase();
+        props.setHost("valkey.example");
+        props.setPort(0);
+
+        NodeAddress address = props.getAllNodeAddress().get(0);
+
+        assertEquals("valkey.example", address.getHost());
+        assertEquals(NodeAddress.DEFAULT_PORT, address.getPort());
+    }
+
+    @Test
+    void shouldParseIpv6ReplicaInHostReplicas() {
+        ValkeyProperties props = buildBase();
+        props.setHostReplicas("[::1]:6380, ::1");
+
+        List<NodeAddress> addresses = props.getAllNodeAddress();
+
+        assertEquals(3, addresses.size());
+        assertEquals("::1", addresses.get(1).getHost());
+        assertEquals(6380, addresses.get(1).getPort());
+        assertEquals("::1", addresses.get(2).getHost());
+        assertEquals(6379, addresses.get(2).getPort());
+    }
+
+    @Test
     void shouldBuildGlideClientConfigurationWithReadFromReplicaWhenMasterReplica() {
         ValkeyProperties props = buildBase();
         props.setHostReplicas("replica1:6380");

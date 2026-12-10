@@ -66,19 +66,47 @@ public class ValkeyProperties {
     }
 
     private NodeAddress toNodeAddress(String hostEntry) {
-        String finalHost = hostEntry;
-        int finalPort = this.port;
+        String entry = hostEntry.trim();
+        String finalHost = entry;
+        Integer portFromEntry = null;
 
-        if (hostEntry.contains(":")) {
-            String[] parts = hostEntry.split(":");
-            finalHost = parts[0];
-            finalPort = Integer.parseInt(parts[1]);
+        if (entry.startsWith("[")) {
+            int closingBracket = entry.indexOf(']');
+            if (closingBracket < 0) {
+                throw new IllegalArgumentException("Invalid bracketed host address: " + hostEntry);
+            }
+            finalHost = entry.substring(1, closingBracket);
+            String remainder = entry.substring(closingBracket + 1);
+            if (!remainder.isEmpty()) {
+                if (!remainder.startsWith(":")) {
+                    throw new IllegalArgumentException("Invalid bracketed host address: " + hostEntry);
+                }
+                portFromEntry = Integer.parseInt(remainder.substring(1));
+            }
+        } else if (countColons(entry) == 1) {
+            int separator = entry.lastIndexOf(':');
+            finalHost = entry.substring(0, separator);
+            portFromEntry = Integer.parseInt(entry.substring(separator + 1));
+        } else if (countColons(entry) > 1) {
+            finalHost = entry;
         }
 
-        return NodeAddress.builder()
-                .host(finalHost)
-                .port(finalPort)
-                .build();
+        NodeAddress.NodeAddressBuilder builder = NodeAddress.builder().host(finalHost);
+        Integer resolvedPort = portFromEntry != null ? portFromEntry : (this.port > 0 ? this.port : null);
+        if (resolvedPort != null) {
+            builder.port(resolvedPort);
+        }
+        return builder.build();
+    }
+
+    private static int countColons(String value) {
+        int count = 0;
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) == ':') {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static boolean hasValue(String value) {
