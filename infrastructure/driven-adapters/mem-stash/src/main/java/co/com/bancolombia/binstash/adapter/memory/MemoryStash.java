@@ -111,11 +111,11 @@ public class MemoryStash implements Stash {
     @Override
     public Flux<String> keys(String pattern, int limit) {
         long currentTime = System.currentTimeMillis();
-        String curatedPattern = StringUtils.isBlank(pattern) ? ".*" : pattern.replace("*", ".*");
+        String glob = StringUtils.isBlank(pattern) ? "*" : pattern;
         return Flux.fromStream(() -> caffeineCache.asMap().entrySet()
                 .stream()
                 .filter(e -> !e.getValue().amIExpired(currentTime))
-                .filter(e -> e.getKey().matches(curatedPattern))
+                .filter(e -> globMatches(glob, e.getKey()))
                 .map(Map.Entry::getKey)
                 .limit(limit <= 0 ? Integer.MAX_VALUE : limit)
         );
@@ -302,4 +302,72 @@ public class MemoryStash implements Stash {
             );
         }
     }
+
+    /**
+     * Redis-style glob: {@code *} {@code ?} {@code [abc]} {@code [^a]} {@code [a-z]}
+     * and {@code \x} escapes. Worst case O(glob length * key length).
+     */
+    static boolean globMatches(String glob, String key) {
+        int g = 0, k = 0, starG = -1, starK = -1;
+        while (k < key.length()) {
+            if (g < glob.length() && glob.charAt(g) == '*') {
+                starG = ++g;
+                starK = k;
+                continue;
+            }
+            int next = g < glob.length() ? matchToken(glob, g, key.charAt(k)) : -1;
+            if (next >= 0) {
+                g = next;
+                k++;
+            } else if (starG >= 0) {
+                g = starG;
+                k = ++starK;
+            } else {
+                return false;
+            }
+        }
+        while (g < glob.length() && glob.charAt(g) == '*') {
+            g++;
+        }
+        return g == glob.length();
+    }
+
+    /** Index after the token at {@code g} if it matches {@code c}, otherwise -1. */
+    private static int matchToken(String glob, int g, char c) {
+        char t = glob.charAt(g);
+        if (t == '?') {
+            return g + 1;
+        }
+        if (t == '\\' && g + 1 < glob.length()) {
+            return glob.charAt(g + 1) == c ? g + 2 : -1;
+        }
+        if (t == '[') {
+            int i = g + 1;
+            boolean negate = i < glob.length() && glob.charAt(i) == '^';
+            if (negate) {
+                i++;
+            }
+            boolean found = false;
+            while (i < glob.length() && glob.charAt(i) != ']') {
+                if (glob.charAt(i) == '\\' && i + 1 < glob.length()) {
+                    found |= glob.charAt(i + 1) == c;
+                    i += 2;
+                } else if (i + 2 < glob.length() && glob.charAt(i + 1) == '-' && glob.charAt(i + 2) != ']') {
+                    char lo = (char) Math.min(glob.charAt(i), glob.charAt(i + 2));
+                    char hi = (char) Math.max(glob.charAt(i), glob.charAt(i + 2));
+                    found |= c >= lo && c <= hi;
+                    i += 3;
+                } else {
+                    found |= glob.charAt(i) == c;
+                    i++;
+                }
+            }
+            if (i >= glob.length()) {
+                return c == '[' ? g + 1 : -1; // unclosed '[' is a literal
+            }
+            return found != negate ? i + 1 : -1;
+        }
+        return t == c ? g + 1 : -1;
+    }
+
 }
