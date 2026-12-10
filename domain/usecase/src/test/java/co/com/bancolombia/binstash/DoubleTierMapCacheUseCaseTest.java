@@ -109,23 +109,37 @@ class DoubleTierMapCacheUseCaseTest {
 
     @SneakyThrows
     @Test
-    @DisplayName("save map prop in local cache, sync upstream")
+    @DisplayName("save map field upstream, then drop the local map so the next getMap reloads the whole map")
     void testSaveProp() {
-        when(localCache.saveMap(anyString(), anyString(), anyString(), anyInt())).thenReturn(Mono.just("NY"));
         when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
         when(centralizedCache.existsMap(anyString(), anyString())).thenReturn(Mono.just(false));
         when(centralizedCache.saveMap(anyString(), anyString(), anyString(), anyInt())).thenReturn(Mono.just("NY"));
+        when(localCache.evictMap(anyString())).thenReturn(Mono.just(true));
 
         StepVerifier.create(cache.saveMap("pparker", "city", "NY"))
                 .expectSubscription()
                 .expectNext("NY")
                 .expectComplete()
-                .verifyThenAssertThat()
-                .hasNotDiscardedElements()
-                .hasNotDroppedElements();
+                .verify();
+
+        verify(centralizedCache).saveMap("pparker", "city", "NY", -1);
+        verify(localCache).evictMap("pparker");
+        verify(localCache, never()).saveMap(anyString(), anyString(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("save map field only locally when upstream sync is disabled")
+    void testSavePropWithoutUpstreamSync() {
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(false);
+        when(localCache.saveMap(anyString(), anyString(), anyString(), anyInt())).thenReturn(Mono.just("NY"));
+
+        StepVerifier.create(cache.saveMap("pparker", "city", "NY"))
+                .expectNext("NY")
+                .verifyComplete();
 
         verify(localCache).saveMap("pparker", "city", "NY", -1);
-        verify(centralizedCache, timeout(1000)).saveMap("pparker", "city", "NY", -1);
+        verify(centralizedCache, never()).saveMap(anyString(), anyString(), anyString(), anyInt());
+        verify(localCache, never()).evictMap(anyString());
     }
 
 
@@ -199,14 +213,12 @@ class DoubleTierMapCacheUseCaseTest {
 
     @SneakyThrows
     @Test
-    @DisplayName("Miss map field from local cache, sync downstream")
+    @DisplayName("Miss map field from local cache, fetch from centralized without writing the local map")
     void testGetField2() {
 
         when(localCache.getMap(anyString(), anyString())).thenReturn(Mono.empty());
         when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
         when(centralizedCache.getMap(anyString(), anyString())).thenReturn(Mono.just("NY"));
-        when(ruleEvaluatorUseCase.evalForDownstreamSync(anyString())).thenReturn(true);
-        when(localCache.saveMap(anyString(), anyString(), anyString())).thenReturn(Mono.just("NY"));
 
         StepVerifier.create(cache.getMap("pparker", "city"))
                 .expectSubscription()
@@ -217,7 +229,8 @@ class DoubleTierMapCacheUseCaseTest {
                 .hasNotDroppedElements();
 
         verify(centralizedCache).getMap("pparker", "city");
-        verify(localCache).saveMap("pparker", "city", "NY");
+        verify(localCache, never()).saveMap(anyString(), anyString(), anyString());
+        verify(localCache, never()).existsMap(anyString());
     }
 
     @SneakyThrows
@@ -358,21 +371,21 @@ class DoubleTierMapCacheUseCaseTest {
 
         // the sync rule is evaluated synchronously when the sync is triggered, so this check is deterministic
         verify(ruleEvaluatorUseCase, never()).evalForUpstreamSync(anyString());
-        verify(centralizedCache, after(200).never()).existsMap(anyString());
+        verify(centralizedCache, never()).existsMap(anyString());
         verify(centralizedCache, never()).saveMap(anyString(), any(Map.class), anyInt());
     }
 
     @Test
     @DisplayName("Centralized map sync error is logged instead of being dropped")
     void testCentralizedSyncErrorIsLogged() throws InterruptedException {
-        when(localCache.saveMap(anyString(), anyString(), anyString(), anyInt())).thenReturn(Mono.just("Peter"));
+        when(localCache.saveMap(anyString(), any(Map.class), anyInt())).thenReturn(Mono.just(demoMap));
         when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
-        when(centralizedCache.existsMap(anyString(), anyString()))
+        when(centralizedCache.existsMap(anyString()))
                 .thenReturn(Mono.error(new IllegalStateException("SECRET-DETAIL")));
 
         try (SyncFailureCapture capture = new SyncFailureCapture("map-upsync-err")) {
-            StepVerifier.create(cache.saveMap("map-upsync-err", "name", "Peter"))
-                    .expectNext("Peter")
+            StepVerifier.create(cache.saveMap("map-upsync-err", demoMap))
+                    .expectNext(demoMap)
                     .verifyComplete();
 
             assertTrue(capture.awaitLogged());
