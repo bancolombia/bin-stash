@@ -174,8 +174,7 @@ class MemoryMapStashTest {
 
         StepVerifier.create(stash.hDelete(null, "xx"))
                 .expectSubscription()
-                .expectNext(false)
-                .expectComplete()
+                .expectErrorMessage("Caching key cannot be null")
                 .verify();
     }
 

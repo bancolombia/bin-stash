@@ -31,6 +31,14 @@ public class MemoryStash implements Stash {
 
     private final ConcurrentHashMap<String, Set<String>> indexKeyMap = new ConcurrentHashMap<>();
 
+    /**
+     * Reverse of {@link #indexKeyMap}: for each member key, the index keys of the sets that list it.
+     * It lets a key removal touch only the sets that contain the key instead of scanning every set.
+     * Every mutation of either map runs inside {@code keyIndexMap.compute} for the member key, so the
+     * two maps are updated together under one lock.
+     */
+    private final ConcurrentHashMap<String, Set<String>> keyIndexMap = new ConcurrentHashMap<>();
+
     private final Cache<String, MemoryStash.Entry> caffeineCache;
     private final Cache<String, ConcurrentHashMap<String, MemoryStash.Entry>> hashCache;
     private final int expireAfter;
@@ -84,7 +92,7 @@ public class MemoryStash implements Stash {
                 throw new InvalidKeyException(ERROR_KEY_MSG);
             }
             if (StringUtils.isBlank(value)) {
-                throw new InvalidValueException(ERROR_KEY_MSG);
+                throw new InvalidValueException(ERROR_VALUE_MSG);
             }
             Entry entry = new Entry(value, computeTtl(ttl));
             hashCache.asMap().compute(key, (k, fields) -> {
@@ -112,7 +120,7 @@ public class MemoryStash implements Stash {
         return Mono.fromSupplier(() -> {
             pruneExpired();
             Set<String> keys = new HashSet<>(liveStringKeys());
-            keys.addAll(liveHashKeys());
+            keys.addAll(hashCache.asMap().keySet());
             return keys;
         });
     }
@@ -123,7 +131,7 @@ public class MemoryStash implements Stash {
         return Flux.fromStream(() -> {
             pruneExpired();
             Set<String> keys = new HashSet<>(liveStringKeys());
-            keys.addAll(liveHashKeys());
+            keys.addAll(hashCache.asMap().keySet());
             return keys.stream()
                     .filter(k -> globMatches(glob, k))
                     .limit(limit <= 0 ? Integer.MAX_VALUE : limit);
@@ -170,7 +178,7 @@ public class MemoryStash implements Stash {
     @Override
     public Mono<Boolean> hDelete(String key, String name) {
         if (StringUtils.isAnyBlank(key, name))
-            return Mono.just(false);
+            return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         return Mono.fromSupplier(() -> {
             boolean[] removed = {false};
             hashCache.asMap().computeIfPresent(key, (k, fields) -> {
@@ -195,7 +203,8 @@ public class MemoryStash implements Stash {
     @Override
     public Mono<Boolean> evictAll() {
         return Mono.fromSupplier(() -> {
-            indexKeyMap.clear();
+            keyIndexMap.clear();
+            indexKeyMap.clear(); // before invalidateAll, so the removal listener has no sets to scan
             caffeineCache.invalidateAll();
             hashCache.invalidateAll();
             return true;
@@ -223,8 +232,7 @@ public class MemoryStash implements Stash {
                 throw new InvalidKeyException(ERROR_KEY_MSG);
             } else {
                 caffeineCache.put(key, new Entry(value, computeTtl(ttl)));
-                indexKeyMap.computeIfAbsent(indexKey, k ->
-                        ConcurrentHashMap.newKeySet()).add(key);
+                addToIndex(indexKey, key);
                 return value;
             }
         });
@@ -240,8 +248,8 @@ public class MemoryStash implements Stash {
         if (StringUtils.isAnyBlank(indexKey)) {
             return Flux.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            Set<String> keys = indexKeyMap.getOrDefault(indexKey, Set.of());
-            return Flux.fromIterable(Set.copyOf(keys))
+            // Read the index on subscription, so a Flux built earlier (or re-subscribed) sees current members.
+            return Flux.defer(() -> Flux.fromIterable(Set.copyOf(indexKeyMap.getOrDefault(indexKey, Set.of()))))
                     .flatMap(key -> {
                         Entry entry = caffeineCache.getIfPresent(key);
                         if (entry != null && !entry.amIExpired(System.currentTimeMillis())) {
@@ -267,22 +275,50 @@ public class MemoryStash implements Stash {
         });
     }
 
-    private boolean dropFromIndex(String indexKey, String key) {
-        Set<String> set = indexKeyMap.get(indexKey);
-        if (set == null) {
-            return false;
-        }
-        boolean removed = set.remove(key);
-        if (set.isEmpty()) {
-            indexKeyMap.remove(indexKey, set);
-        }
-        return removed;
+    /**
+     * Adds {@code key} to the set {@code indexKey}. Both the lookup of the set and the insertion run inside
+     * {@code indexKeyMap.compute}, so a concurrent removal of the set's last member cannot leave this key in a set
+     * that is no longer in {@code indexKeyMap}.
+     */
+    private void addToIndex(String indexKey, String key) {
+        keyIndexMap.compute(key, (k, indexes) -> {
+            Set<String> updatedIndexes = indexes == null ? ConcurrentHashMap.newKeySet() : indexes;
+            updatedIndexes.add(indexKey);
+            indexKeyMap.compute(indexKey, (ik, set) -> {
+                Set<String> updated = set == null ? ConcurrentHashMap.newKeySet() : set;
+                updated.add(key);
+                return updated;
+            });
+            return updatedIndexes;
+        });
     }
 
+    private boolean dropFromIndex(String indexKey, String key) {
+        boolean[] removed = {false};
+        keyIndexMap.compute(key, (k, indexes) -> {
+            indexKeyMap.computeIfPresent(indexKey, (ik, set) -> {
+                removed[0] = set.remove(key);
+                return set.isEmpty() ? null : set;
+            });
+            if (indexes == null) {
+                return null;
+            }
+            indexes.remove(indexKey);
+            return indexes.isEmpty() ? null : indexes;
+        });
+        return removed[0];
+    }
+
+    /** Removes {@code key} from every set that lists it, using the reverse map. */
     private void removeKeyFromAllIndexes(String key) {
-        indexKeyMap.entrySet().removeIf(entry -> {
-            entry.getValue().remove(key);
-            return entry.getValue().isEmpty();
+        keyIndexMap.computeIfPresent(key, (k, indexes) -> {
+            for (String indexKey : indexes) {
+                indexKeyMap.computeIfPresent(indexKey, (ik, set) -> {
+                    set.remove(key);
+                    return set.isEmpty() ? null : set;
+                });
+            }
+            return null;
         });
     }
 
@@ -292,9 +328,7 @@ public class MemoryStash implements Stash {
         long now = System.currentTimeMillis();
         hashCache.asMap().forEach((key, fields) -> {
             fields.values().removeIf(entry -> entry.amIExpired(now));
-            if (fields.isEmpty()) {
-                hashCache.invalidate(key);
-            }
+            dropHashIfEmpty(key);
         });
     }
 
@@ -306,12 +340,6 @@ public class MemoryStash implements Stash {
                 .collect(Collectors.toSet());
     }
 
-    private Set<String> liveHashKeys() {
-        return hashCache.asMap().keySet().stream()
-                .filter(key -> !liveFields(key).isEmpty())
-                .collect(Collectors.toSet());
-    }
-
     private Entry fieldEntry(String key, String name) {
         ConcurrentHashMap<String, Entry> fields = hashCache.getIfPresent(key);
         if (fields == null) {
@@ -320,10 +348,10 @@ public class MemoryStash implements Stash {
         Entry entry = fields.get(name);
         if (entry == null || entry.amIExpired(System.currentTimeMillis())) {
             if (entry != null) {
-                fields.remove(name, entry);
-                if (fields.isEmpty()) {
-                    hashCache.invalidate(key);
-                }
+                hashCache.asMap().computeIfPresent(key, (k, f) -> {
+                    f.remove(name, entry);
+                    return f.isEmpty() ? null : f;
+                });
             }
             return null;
         }
@@ -344,10 +372,16 @@ public class MemoryStash implements Stash {
             live.put(e.getKey(), e.getValue().getData());
             return false;
         });
-        if (fields.isEmpty()) {
-            hashCache.invalidate(key);
-        }
+        dropHashIfEmpty(key);
         return live;
+    }
+
+    /**
+     * Removes the hash {@code key} only if it is still empty, in one atomic step, so a field saved concurrently
+     * by {@code hSave} is not discarded.
+     */
+    private void dropHashIfEmpty(String key) {
+        hashCache.asMap().computeIfPresent(key, (k, f) -> f.isEmpty() ? null : f);
     }
 
     int indexSize() {
