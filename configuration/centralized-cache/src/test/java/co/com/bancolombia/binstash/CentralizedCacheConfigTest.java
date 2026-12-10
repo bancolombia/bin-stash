@@ -1,6 +1,7 @@
 package co.com.bancolombia.binstash;
 
 import co.com.bancolombia.binstash.adapter.redis.RedisProperties;
+import co.com.bancolombia.binstash.adapter.redis.RedisStash;
 import co.com.bancolombia.binstash.config.CentralizedCacheConfig;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,12 +43,16 @@ class CentralizedCacheConfigTest {
     @Test
     @DisplayName("Create redis stash")
     void createStash() {
-        assertNotNull(config.redisStash(redisProperties));
+        try (RedisStash stash = (RedisStash) config.redisStash(redisProperties)) {
+            assertNotNull(stash);
+        }
     }
 
     @Test
     @DisplayName("Create factory")
     void createFactory() {
-        assertNotNull(config.newFactory(config.redisStash(redisProperties), new ObjectMapper()));
+        try (RedisStash stash = (RedisStash) config.redisStash(redisProperties)) {
+            assertNotNull(config.newFactory(stash, new ObjectMapper()));
+        }
     }
 }

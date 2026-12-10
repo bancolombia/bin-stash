@@ -27,38 +27,50 @@ public class RedisStashFactory {
 
     public static RedisStash redisStashMasterReplica(RedisProperties properties) {
         RedisClient redisClient = createClient(properties);
+        try {
+            StatefulRedisMasterReplicaConnection<String, String> primaryAndReplicaConnection = MasterReplica.connect(
+                    redisClient,
+                    StringCodec.UTF8,
+                    properties.getAllURIs()
+            );
 
-        StatefulRedisMasterReplicaConnection<String, String> primaryAndReplicaConnection = MasterReplica.connect(
-                redisClient,
-                StringCodec.UTF8,
-                properties.getAllURIs()
-        );
+            primaryAndReplicaConnection.setReadFrom(ReadFrom.REPLICA);
 
-        primaryAndReplicaConnection.setReadFrom(ReadFrom.REPLICA);
-
-        return new RedisStash(
-                primaryAndReplicaConnection.commands(RedisReactiveCommands.factory()),
-                properties.getExpireTime(),
-                redisClient,
-                primaryAndReplicaConnection
-        );
+            return new RedisStash(
+                    primaryAndReplicaConnection.commands(RedisReactiveCommands.factory()),
+                    properties.getExpireTime(),
+                    redisClient,
+                    primaryAndReplicaConnection
+            );
+        } catch (RuntimeException e) {
+            // no RedisStash exists yet to own the client, so release its event-loop threads here
+            redisClient.shutdown();
+            throw e;
+        }
     }
 
     public static RedisStash redisStashSingle(RedisProperties properties) {
         RedisClient redisClient = createClient(properties);
-        StatefulRedisConnection<String, String> connection = redisClient.connect();
+        try {
+            StatefulRedisConnection<String, String> connection = redisClient.connect();
 
-        RedisReactiveCommands<String, String> redisReactiveCommands =
-                connection.commands(RedisReactiveCommands.factory());
+            RedisReactiveCommands<String, String> redisReactiveCommands =
+                    connection.commands(RedisReactiveCommands.factory());
 
-        return new RedisStash(redisReactiveCommands, properties.getExpireTime(), redisClient, connection);
+            return new RedisStash(redisReactiveCommands, properties.getExpireTime(), redisClient, connection);
+        } catch (RuntimeException e) {
+            // no RedisStash exists yet to own the client, so release its event-loop threads here
+            redisClient.shutdown();
+            throw e;
+        }
     }
 
     private static RedisClient createClient(RedisProperties properties) {
         RedisClient redisClient = RedisClient.create(properties.getPrimaryURI());
-        if (properties.getTimeout() > 0) {
+        Duration timeout = properties.getTimeout();
+        if (timeout != null && !timeout.isZero() && !timeout.isNegative()) {
             redisClient.setOptions(ClientOptions.builder()
-                    .timeoutOptions(TimeoutOptions.enabled(Duration.ofSeconds(properties.getTimeout())))
+                    .timeoutOptions(TimeoutOptions.enabled(timeout))
                     .build());
         }
         return redisClient;

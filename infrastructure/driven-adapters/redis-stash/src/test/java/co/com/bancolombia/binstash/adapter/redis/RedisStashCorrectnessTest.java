@@ -13,8 +13,10 @@ import reactor.test.StepVerifier;
 import redis.embedded.RedisServer;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -100,6 +102,60 @@ class RedisStashCorrectnessTest {
         assertInstanceOf(AutoCloseable.class, stash);
         stash.close();
         stash.close();
+    }
+
+    @Test
+    @DisplayName("setSave with a shorter TTL does not shorten the set index TTL")
+    void shorterTtlDoesNotShortenTheIndexTtl() throws InterruptedException {
+        stash.setSave("idx", "a", "va", 3600).block();
+        stash.setSave("idx", "b", "vb", 1).block();
+        Thread.sleep(2_100);
+
+        assertEquals(Boolean.TRUE, stash.exists("a").block());
+        assertEquals(List.of("va"), stash.setGetAll("idx").collectList().block());
+        assertTrue(ttl("idx") > 3000, "index key TTL should stay close to 3600s but was " + ttl("idx"));
+    }
+
+    @Test
+    @DisplayName("setSave extends the set index TTL when the new member lives longer")
+    void longerTtlExtendsTheIndexTtl() {
+        stash.setSave("idx", "b", "vb", 60).block();
+        stash.setSave("idx", "a", "va", 3600).block();
+
+        assertTrue(ttl("idx") > 60, "index key TTL should be extended to 3600s but was " + ttl("idx"));
+    }
+
+    @Test
+    @DisplayName("hDelete(key) deletes a hash")
+    void hDeleteDeletesAHash() {
+        stash.hSave("map", Map.of("f", "v")).block();
+
+        StepVerifier.create(stash.hDelete("map"))
+                .expectNext(true)
+                .verifyComplete();
+        assertEquals(Boolean.FALSE, stash.exists("map").block());
+    }
+
+    @Test
+    @DisplayName("hDelete(key) does not delete a string")
+    void hDeleteDoesNotDeleteAString() {
+        stash.save("str", "v").block();
+
+        StepVerifier.create(stash.hDelete("str"))
+                .expectNext(false)
+                .verifyComplete();
+        assertEquals("v", stash.get("str").block());
+    }
+
+    @Test
+    @DisplayName("hDelete(key) does not delete a set index")
+    void hDeleteDoesNotDeleteASetIndex() {
+        stash.setSave("idx", "k", "v").block();
+
+        StepVerifier.create(stash.hDelete("idx"))
+                .expectNext(false)
+                .verifyComplete();
+        assertTrue(stash.exists("idx").block());
     }
 
     private long ttl(String key) {

@@ -35,7 +35,7 @@ class RedisStashSetGetAllBatchTest {
     @Test
     @DisplayName("setGetAll should read members with batched MGET instead of one GET per key")
     void setGetAllUsesBatchedReads() {
-        RedisStash stash = new RedisStash(redisReactiveCommands, 1);
+        RedisStash stash = new RedisStash(redisReactiveCommands, 1, null, null);
         List<String> keys = IntStream.range(0, 100).mapToObj(i -> "k" + i).toList();
         List<List<String>> askedBatches = new ArrayList<>();
 
@@ -61,7 +61,7 @@ class RedisStashSetGetAllBatchTest {
     @Test
     @DisplayName("setGetAll should SREM expired members once per batch")
     void setGetAllRemovesExpiredMembersInOneSrem() {
-        RedisStash stash = new RedisStash(redisReactiveCommands, 1);
+        RedisStash stash = new RedisStash(redisReactiveCommands, 1, null, null);
         List<String> keys = List.of("live-a", "dead", "live-b");
 
         when(redisReactiveCommands.smembers("idx")).thenReturn(Flux.fromIterable(keys));
@@ -82,7 +82,7 @@ class RedisStashSetGetAllBatchTest {
     @Test
     @DisplayName("setGetAll should split MGET into batches of 500")
     void setGetAllBatchesMget() {
-        RedisStash stash = new RedisStash(redisReactiveCommands, 1);
+        RedisStash stash = new RedisStash(redisReactiveCommands, 1, null, null);
         int total = RedisStash.SET_GET_ALL_BATCH_SIZE + 1;
         List<String> keys = IntStream.range(0, total).mapToObj(i -> "k" + i).toList();
         List<List<String>> askedBatches = new ArrayList<>();

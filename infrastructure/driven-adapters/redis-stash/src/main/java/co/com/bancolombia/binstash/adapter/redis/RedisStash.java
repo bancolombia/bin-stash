@@ -6,6 +6,7 @@ import io.lettuce.core.KeyValue;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
+import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.SetArgs;
 import io.lettuce.core.api.reactive.RedisReactiveCommands;
 import lombok.AccessLevel;
@@ -19,6 +20,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class RedisStash implements Stash, AutoCloseable {
@@ -28,6 +31,26 @@ public class RedisStash implements Stash, AutoCloseable {
 
     private static final int DEFAULT_PER_KEY_EXPIRATION_SECONDS = 300;
     static final int SET_GET_ALL_BATCH_SIZE = 500;
+
+    private static final Logger LOGGER = Logger.getLogger(RedisStash.class.getName());
+
+    /**
+     * Sets the TTL of the key only if it has no TTL or its TTL is shorter than the requested one, so a shorter TTL
+     * never cuts short the life of a set index that still holds longer-lived members. Unlike {@code EXPIRE GT}
+     * (Redis 7+), this works on Redis 6.2.
+     */
+    private static final String EXTEND_TTL_SCRIPT =
+            "local ttl = redis.call('TTL', KEYS[1]) "
+            + "if ttl >= 0 and ttl >= tonumber(ARGV[1]) then return 0 end "
+            + "return redis.call('EXPIRE', KEYS[1], ARGV[1])";
+
+    /**
+     * Deletes the key only if it is a hash, so {@code hDelete(key)} does not remove strings or set indexes.
+     * {@code TYPE} and {@code DEL} run in one script so the check and the delete are atomic.
+     */
+    private static final String DELETE_HASH_SCRIPT =
+            "if redis.call('TYPE', KEYS[1])['ok'] == 'hash' then return redis.call('DEL', KEYS[1]) end "
+            + "return 0";
 
     private final RedisReactiveCommands<String, String> redisReactiveCommands;
 
@@ -183,8 +206,11 @@ public class RedisStash implements Stash, AutoCloseable {
         if (StringUtils.isBlank(key)) {
             return Mono.error(new InvalidKeyException(ERROR_KEY_MSG));
         } else {
-            return redisReactiveCommands.del(key)
-                    .map(count -> count > 0);
+            return redisReactiveCommands.<Long>eval(DELETE_HASH_SCRIPT, ScriptOutputType.INTEGER,
+                            new String[]{key})
+                    .next()
+                    .map(count -> count != null && count > 0)
+                    .defaultIfEmpty(Boolean.FALSE);
         }
     }
 
@@ -210,7 +236,8 @@ public class RedisStash implements Stash, AutoCloseable {
             int computed = computeTtl(ttl);
             return redisReactiveCommands.set(key, value, SetArgs.Builder.ex(computed))
                     .flatMap(r -> redisReactiveCommands.sadd(indexKey, key))
-                    .flatMap(r -> redisReactiveCommands.expire(indexKey, computed))
+                    .flatMap(r -> redisReactiveCommands.<Long>eval(EXTEND_TTL_SCRIPT, ScriptOutputType.INTEGER,
+                            new String[]{indexKey}, String.valueOf(computed)).next())
                     .map(r -> value);
         }
     }
@@ -289,8 +316,9 @@ public class RedisStash implements Stash, AutoCloseable {
         if (connection != null) {
             try {
                 connection.close();
-            } catch (Exception ignored) {
+            } catch (Exception e) {
                 // the client shutdown below still releases the event loop
+                LOGGER.log(Level.WARNING, "Could not close the Redis connection", e);
             }
         }
         if (redisClient != null) {
