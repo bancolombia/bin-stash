@@ -262,7 +262,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
         } else {
             return Mono.fromFuture(() -> glideClient.srem(indexKey, new String[]{key}))
                     .filter(result -> result == 1)
-                    .flatMap( unused -> Mono.fromFuture(() -> glideClient.del(new String[]{key})))
+                    .flatMap(unused -> Mono.fromFuture(() -> glideClient.del(new String[]{key})))
                     .map(count -> count == 1)
                     .defaultIfEmpty(Boolean.FALSE);
         }
