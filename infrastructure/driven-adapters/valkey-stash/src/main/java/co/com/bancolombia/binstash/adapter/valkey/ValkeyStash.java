@@ -35,7 +35,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
 
     @Override
     public Mono<Map<String, String>> hSave(String key, Map<String, String> value) {
-        return hSave(key, value, this.expireAfter);
+
     }
 
     @Override
