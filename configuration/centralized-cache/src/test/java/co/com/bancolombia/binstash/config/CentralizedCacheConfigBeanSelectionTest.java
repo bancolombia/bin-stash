@@ -83,6 +83,29 @@ class CentralizedCacheConfigBeanSelectionTest {
     }
 
     @Test
+    @DisplayName("Should enable Valkey when host contains special characters")
+    void shouldEnableValkeyWhenHostContainsApostrophe() {
+        ValkeyStash valkeyStash = mock(ValkeyStash.class);
+
+        try (MockedStatic<ValkeyStashFactory> valkeyFactory = mockStatic(ValkeyStashFactory.class)) {
+            valkeyFactory.when(() -> ValkeyStashFactory.valkeyStash(any(ValkeyProperties.class)))
+                    .thenReturn(valkeyStash);
+
+            contextRunner
+                    .withPropertyValues(
+                            "stash.valkey.host=o'brien",
+                            "stash.valkey.port=" + EMBEDDED_REDIS_PORT,
+                            "stash.redis.host=localhost",
+                            "stash.redis.port=" + EMBEDDED_REDIS_PORT
+                    )
+                    .run(context -> {
+                        assertSame(valkeyStash, context.getBean("centralMemStashBean"));
+                        assertNotNull(context.getBean("valkeyProperties"));
+                    });
+        }
+    }
+
+    @Test
     @DisplayName("Should prefer Valkey over Redis when stash.valkey.host is set")
     void shouldUseValkeyWhenValkeyHostIsConfigured() {
         ValkeyStash valkeyStash = mock(ValkeyStash.class);

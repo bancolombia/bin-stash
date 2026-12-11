@@ -23,6 +23,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
     private static final String INVALID_PATTERN_MSG = "Invalid pattern for keys";
 
     private static final int DEFAULT_PER_KEY_EXPIRATION_SECONDS = 300;
+    private static final int SET_GET_ALL_MAX_CONCURRENCY = 32;
 
     private final GlideClient glideClient;
     private final int expireAfter;
@@ -158,7 +159,7 @@ public class ValkeyStash implements Stash, AutoCloseable {
         return Flux.defer(() -> {
             final ScanOptions scanOptions = ScanOptions.builder()
                     .matchPattern(pattern)
-                    .count(limit > 0 ? (long) limit : 10L)
+                    .count(limit > 0 ? (long) limit : Long.MAX_VALUE)
                     .build();
             Flux<String> scanned = scanRecursive("0", scanOptions);
             return limit > 0 ? scanned.take(limit) : scanned;
@@ -245,12 +246,8 @@ public class ValkeyStash implements Stash, AutoCloseable {
                         return Flux.fromIterable(members);
                     })
                     .flatMap(memberKey ->
-                            get(memberKey)
-                                    .switchIfEmpty(
-                                            Mono.fromFuture(() ->
-                                                    glideClient.srem(indexKey, new String[]{memberKey})
-                                            ).then(Mono.empty())
-                                    )
+                                    get(memberKey).switchIfEmpty(removeStaleIndexMember(indexKey, memberKey)),
+                            SET_GET_ALL_MAX_CONCURRENCY
                     );
         }
     }
@@ -266,6 +263,12 @@ public class ValkeyStash implements Stash, AutoCloseable {
                     .map(count -> count == 1)
                     .defaultIfEmpty(Boolean.FALSE);
         }
+    }
+
+    private Mono<String> removeStaleIndexMember(String indexKey, String memberKey) {
+        return Mono.fromFuture(() -> glideClient.srem(indexKey, new String[]{memberKey}))
+                .flatMap(ignored -> Mono.<String>empty())
+                .onErrorResume(error -> Mono.<String>empty());
     }
 
     private long computeTtl(int cadidateTtl) {

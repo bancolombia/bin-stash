@@ -79,7 +79,16 @@ class ValkeyPropertiesTest {
         ValkeyProperties props = buildBase();
         props.setHost("myhost:notaport");
 
-        assertThrows(NumberFormatException.class, props::getAllNodeAddress);
+        assertThrows(IllegalArgumentException.class, props::getAllNodeAddress);
+    }
+
+    @Test
+    void shouldThrowWhenHostEndsWithColonWithoutPort() {
+        ValkeyProperties props = buildBase();
+        props.setHost("myhost:");
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, props::getAllNodeAddress);
+        assertTrue(error.getMessage().contains("myhost:"));
     }
 
     @Test

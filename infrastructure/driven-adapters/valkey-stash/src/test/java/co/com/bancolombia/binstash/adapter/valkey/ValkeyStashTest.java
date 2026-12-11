@@ -359,6 +359,20 @@ class ValkeyStashTest {
     }
 
     @Test
+    @DisplayName("Should return live members when SREM fails for expired index entries")
+    void testSetGetAllContinuesWhenSremFails() {
+        when(glideClient.smembers(TEST_INDEX_KEY)).thenReturn(future(Set.of("key-live", "key-expired")));
+        when(glideClient.get("key-live")).thenReturn(future(TEST_VALUE));
+        when(glideClient.get("key-expired")).thenReturn(future(null));
+        when(glideClient.srem(eq(TEST_INDEX_KEY), any(String[].class)))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("SREM timeout")));
+
+        StepVerifier.create(stash.setGetAll(TEST_INDEX_KEY))
+                .expectNext(TEST_VALUE)
+                .verifyComplete();
+    }
+
+    @Test
     @DisplayName("Should remove set reference if item does not exist")
     void testSetGetAllRemovesMissingItem() {
         when(glideClient.smembers(TEST_INDEX_KEY)).thenReturn(future(Set.of("key1")));

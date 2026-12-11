@@ -81,12 +81,12 @@ public class ValkeyProperties {
                 if (!remainder.startsWith(":")) {
                     throw new IllegalArgumentException("Invalid bracketed host address: " + hostEntry);
                 }
-                portFromEntry = Integer.parseInt(remainder.substring(1));
+                portFromEntry = parsePort(remainder.substring(1), hostEntry);
             }
         } else if (countColons(entry) == 1) {
             int separator = entry.lastIndexOf(':');
             finalHost = entry.substring(0, separator);
-            portFromEntry = Integer.parseInt(entry.substring(separator + 1));
+            portFromEntry = parsePort(entry.substring(separator + 1), hostEntry);
         } else if (countColons(entry) > 1) {
             finalHost = entry;
         }
@@ -111,5 +111,16 @@ public class ValkeyProperties {
 
     private static boolean hasValue(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private static int parsePort(String portPart, String hostEntry) {
+        if (portPart == null || portPart.isBlank()) {
+            throw new IllegalArgumentException("Invalid host address, port is missing: " + hostEntry);
+        }
+        try {
+            return Integer.parseInt(portPart.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid port in host address: " + hostEntry, e);
+        }
     }
 }

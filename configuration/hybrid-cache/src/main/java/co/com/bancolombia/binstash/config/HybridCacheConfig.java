@@ -7,6 +7,7 @@ import co.com.bancolombia.binstash.SingleTierObjectCacheUseCase;
 import co.com.bancolombia.binstash.adapter.memory.MemoryStash;
 import co.com.bancolombia.binstash.adapter.redis.RedisProperties;
 import co.com.bancolombia.binstash.adapter.redis.RedisStashFactory;
+import co.com.bancolombia.binstash.adapter.valkey.OnNonBlankValkeyHostCondition;
 import co.com.bancolombia.binstash.adapter.valkey.ValkeyProperties;
 import co.com.bancolombia.binstash.adapter.valkey.ValkeyStashFactory;
 import co.com.bancolombia.binstash.model.api.MapCache;
@@ -17,8 +18,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import tools.jackson.databind.ObjectMapper;
 
 @Configuration
@@ -31,7 +32,7 @@ public class HybridCacheConfig {
     }
 
     @Bean
-    @ConditionalOnExpression("'${stash.valkey.host:}'.trim().length() > 0")
+    @Conditional(OnNonBlankValkeyHostCondition.class)
     @ConfigurationProperties(prefix ="stash.valkey")
     public ValkeyProperties valkeyProperties(){
         return new ValkeyProperties();
@@ -47,7 +48,7 @@ public class HybridCacheConfig {
     }
 
     @Bean(name = "hybridCentralStashBean")
-    @ConditionalOnExpression("'${stash.valkey.host:}'.trim().length() > 0")
+    @Conditional(OnNonBlankValkeyHostCondition.class)
     @ConditionalOnMissingBean(name = "hybridCentralStashBean")
     public Stash valkeyStash(ValkeyProperties valkeyProperties){
         return ValkeyStashFactory.valkeyStash(valkeyProperties);
