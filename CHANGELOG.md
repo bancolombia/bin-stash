@@ -1,5 +1,35 @@
 # Changelog
 
+## [Unreleased](https://github.com/bancolombia/bin-stash/tree/HEAD)
+
+[Full Changelog](https://github.com/bancolombia/bin-stash/compare/v2.3.0...HEAD)
+
+**Implemented enhancements:**
+
+- feat\(bin-stash-valkey\): centralized and hybrid cache support via Valkey Glide [\#104](https://github.com/bancolombia/bin-stash/issues/104)
+
+## [v2.3.0](https://github.com/bancolombia/bin-stash/tree/v2.3.0) (2026-12-21)
+
+[Full Changelog](https://github.com/bancolombia/bin-stash/compare/v2.2.1...v2.3.0)
+
+**Fixed bugs:**
+
+- fix: MemoryStash.keys treats glob patterns as raw regex [\#81](https://github.com/bancolombia/bin-stash/issues/81)
+- fix: hybrid sync runs after local failures, drops centralized errors and doesn't propagate map evictions [\#78](https://github.com/bancolombia/bin-stash/issues/78)
+- fix: hybrid setGetAll stores every member under the same key and then returns 1 element [\#77](https://github.com/bancolombia/bin-stash/issues/77)
+- fix: hybrid set sync, failed-write sync and dropped sync errors [\#95](https://github.com/bancolombia/bin-stash/pull/95) ([luisgomez29](https://github.com/luisgomez29))
+
+**Merged pull requests:**
+
+- build\(deps\): update dependencies [\#110](https://github.com/bancolombia/bin-stash/pull/110) ([app-toolkit-opensource-innersource[bot]](https://github.com/apps/app-toolkit-opensource-innersource))
+- build\(deps\): bump github/codeql-action/upload-sarif from 4.39.4 to 4.39.5 [\#109](https://github.com/bancolombia/bin-stash/pull/109) ([dependabot[bot]](https://github.com/apps/dependabot))
+- feat: Valkey \(Glide\) support for centralized and hybrid cache \(\#104\) [\#108](https://github.com/bancolombia/bin-stash/pull/108) ([cardres2206](https://github.com/cardres2206))
+- ci: use the dependabot commit prefix in the updater workflow [\#107](https://github.com/bancolombia/bin-stash/pull/107) ([luisgomez29](https://github.com/luisgomez29))
+- docs: add a status column to the compatibility table [\#106](https://github.com/bancolombia/bin-stash/pull/106) ([luisgomez29](https://github.com/luisgomez29))
+- build\(deps-dev\): bump cross-spawn from 7.0.6 to 7.1.2 [\#105](https://github.com/bancolombia/bin-stash/pull/105) ([dependabot[bot]](https://github.com/apps/dependabot))
+- ci: release only when release.yml is run by hand [\#101](https://github.com/bancolombia/bin-stash/pull/101) ([luisgomez29](https://github.com/luisgomez29))
+- fix: treat MemoryStash.keys patterns as Redis globs, not raw regex [\#100](https://github.com/bancolombia/bin-stash/pull/100) ([ZYZ666-RGB](https://github.com/ZYZ666-RGB))
+
 ## [v2.2.1](https://github.com/bancolombia/bin-stash/tree/v2.2.1) (2026-11-30)
 
 [Full Changelog](https://github.com/bancolombia/bin-stash/compare/v2.2.0...v2.2.1)
