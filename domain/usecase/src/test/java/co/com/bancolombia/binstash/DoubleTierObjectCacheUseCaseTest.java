@@ -11,11 +11,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 import java.util.List;
@@ -627,5 +629,81 @@ class DoubleTierObjectCacheUseCaseTest {
 
         verify(ruleEvaluatorUseCase, never()).evalForUpstreamSync(anyString());
         verify(redisStash, after(200).never()).evict(anyString());
+    }
+
+    @Test
+    @DisplayName("A save followed by an evict reaches the centralized cache in that order")
+    void testSaveThenEvictKeepsOrderUpstream() {
+        Sinks.Empty<Void> slowExists = Sinks.empty();
+        when(memStash.save(anyString(), any(Person.class))).thenReturn(Mono.just(p));
+        when(memStash.evict(anyString())).thenReturn(Mono.just(true));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(redisStash.exists("order-save")).thenReturn(slowExists.asMono().then(Mono.just(false)));
+        when(redisStash.save("order-save", p)).thenReturn(Mono.just(p));
+        when(redisStash.evict("order-save")).thenReturn(Mono.just(true));
+
+        StepVerifier.create(cache.save("order-save", p)).expectNext(p).verifyComplete();
+        StepVerifier.create(cache.evict("order-save")).expectNext(true).verifyComplete();
+
+        // the save sync is still checking the key, so the evict must not reach the centralized cache yet
+        verify(redisStash, timeout(1000)).exists("order-save");
+        verify(redisStash, after(300).never()).evict("order-save");
+
+        slowExists.tryEmitEmpty();
+        verify(redisStash, timeout(1000)).evict("order-save");
+        InOrder inOrder = inOrder(redisStash);
+        inOrder.verify(redisStash).exists("order-save");
+        inOrder.verify(redisStash).save("order-save", p);
+        inOrder.verify(redisStash).evict("order-save");
+    }
+
+    @Test
+    @DisplayName("An evict followed by a save reaches the centralized cache in that order")
+    void testEvictThenSaveKeepsOrderUpstream() {
+        Sinks.Empty<Void> slowEvict = Sinks.empty();
+        when(memStash.evict(anyString())).thenReturn(Mono.just(true));
+        when(memStash.save(anyString(), any(Person.class))).thenReturn(Mono.just(p));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(redisStash.evict("order-evict")).thenReturn(slowEvict.asMono().then(Mono.just(true)));
+        when(redisStash.exists("order-evict")).thenReturn(Mono.just(false));
+        when(redisStash.save("order-evict", p)).thenReturn(Mono.just(p));
+
+        StepVerifier.create(cache.evict("order-evict")).expectNext(true).verifyComplete();
+        StepVerifier.create(cache.save("order-evict", p)).expectNext(p).verifyComplete();
+
+        // before the evict ends, the old value is still there and the save sync would skip the write
+        verify(redisStash, timeout(1000)).evict("order-evict");
+        verify(redisStash, after(300).never()).exists("order-evict");
+
+        slowEvict.tryEmitEmpty();
+        verify(redisStash, timeout(1000)).save("order-evict", p);
+        InOrder inOrder = inOrder(redisStash);
+        inOrder.verify(redisStash).evict("order-evict");
+        inOrder.verify(redisStash).exists("order-evict");
+        inOrder.verify(redisStash).save("order-evict", p);
+    }
+
+    @Test
+    @DisplayName("A set save followed by a set remove reaches the centralized cache in that order")
+    void testSetSaveThenSetRemoveKeepsOrderUpstream() {
+        Sinks.Empty<Void> slowExists = Sinks.empty();
+        when(memStash.setSave(anyString(), anyString(), any(Person.class), anyInt())).thenReturn(Mono.just(p));
+        when(memStash.setRemove(anyString(), anyString())).thenReturn(Mono.just(true));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(redisStash.exists("order:index")).thenReturn(slowExists.asMono().then(Mono.just(false)));
+        when(redisStash.setSave("order:index", "pparker", p, 60)).thenReturn(Mono.just(p));
+        when(redisStash.setRemove("order:index", "pparker")).thenReturn(Mono.just(true));
+
+        StepVerifier.create(cache.setSave("order:index", "pparker", p, 60)).expectNext(p).verifyComplete();
+        StepVerifier.create(cache.setRemove("order:index", "pparker")).expectNext(true).verifyComplete();
+
+        verify(redisStash, timeout(1000)).exists("order:index");
+        verify(redisStash, after(300).never()).setRemove("order:index", "pparker");
+
+        slowExists.tryEmitEmpty();
+        verify(redisStash, timeout(1000)).setRemove("order:index", "pparker");
+        InOrder inOrder = inOrder(redisStash);
+        inOrder.verify(redisStash).setSave("order:index", "pparker", p, 60);
+        inOrder.verify(redisStash).setRemove("order:index", "pparker");
     }
 }

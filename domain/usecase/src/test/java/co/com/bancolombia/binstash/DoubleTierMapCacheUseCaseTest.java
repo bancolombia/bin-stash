@@ -6,10 +6,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 import java.util.HashMap;
@@ -411,5 +413,55 @@ class DoubleTierMapCacheUseCaseTest {
                 .verifyComplete();
 
         verify(centralizedCache, timeout(1000)).evictMap("pparker", "name");
+    }
+
+    @Test
+    @DisplayName("A field save followed by its evict reaches the centralized cache in that order")
+    void testSaveFieldThenEvictFieldKeepsOrderUpstream() {
+        Sinks.Empty<Void> slowExists = Sinks.empty();
+        when(localCache.saveMap(anyString(), anyString(), anyString(), anyInt())).thenReturn(Mono.just("v"));
+        when(localCache.evictMap(anyString(), anyString())).thenReturn(Mono.just(true));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(centralizedCache.existsMap("order-k", "f")).thenReturn(slowExists.asMono().then(Mono.just(false)));
+        when(centralizedCache.saveMap("order-k", "f", "v", -1)).thenReturn(Mono.just("v"));
+        when(centralizedCache.evictMap("order-k", "f")).thenReturn(Mono.just(true));
+
+        StepVerifier.create(cache.saveMap("order-k", "f", "v")).expectNext("v").verifyComplete();
+        StepVerifier.create(cache.evictMap("order-k", "f")).expectNext(true).verifyComplete();
+
+        // the save sync is still checking the field, so the evict must not reach the centralized cache yet
+        verify(centralizedCache, timeout(1000)).existsMap("order-k", "f");
+        verify(centralizedCache, after(300).never()).evictMap("order-k", "f");
+
+        slowExists.tryEmitEmpty();
+        verify(centralizedCache, timeout(1000)).evictMap("order-k", "f");
+        InOrder inOrder = inOrder(centralizedCache);
+        inOrder.verify(centralizedCache).existsMap("order-k", "f");
+        inOrder.verify(centralizedCache).saveMap("order-k", "f", "v", -1);
+        inOrder.verify(centralizedCache).evictMap("order-k", "f");
+    }
+
+    @Test
+    @DisplayName("A map save followed by the map evict reaches the centralized cache in that order")
+    void testSaveMapThenEvictMapKeepsOrderUpstream() {
+        Sinks.Empty<Void> slowExists = Sinks.empty();
+        when(localCache.saveMap(anyString(), anyMap(), anyInt())).thenReturn(Mono.just(demoMap));
+        when(localCache.evictMap(anyString())).thenReturn(Mono.just(true));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(centralizedCache.existsMap("order-map")).thenReturn(slowExists.asMono().then(Mono.just(false)));
+        when(centralizedCache.saveMap("order-map", demoMap, 60)).thenReturn(Mono.just(demoMap));
+        when(centralizedCache.evictMap("order-map")).thenReturn(Mono.just(true));
+
+        StepVerifier.create(cache.saveMap("order-map", demoMap, 60)).expectNext(demoMap).verifyComplete();
+        StepVerifier.create(cache.evictMap("order-map")).expectNext(true).verifyComplete();
+
+        verify(centralizedCache, timeout(1000)).existsMap("order-map");
+        verify(centralizedCache, after(300).never()).evictMap("order-map");
+
+        slowExists.tryEmitEmpty();
+        verify(centralizedCache, timeout(1000)).evictMap("order-map");
+        InOrder inOrder = inOrder(centralizedCache);
+        inOrder.verify(centralizedCache).saveMap("order-map", demoMap, 60);
+        inOrder.verify(centralizedCache).evictMap("order-map");
     }
 }
