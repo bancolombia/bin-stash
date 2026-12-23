@@ -7,6 +7,12 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
+import java.util.ArrayDeque;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
@@ -22,15 +28,68 @@ final class HybridSync {
     private static final Scheduler ELASTIC_SCHEDULER = Schedulers.boundedElastic();
 
     /**
+     * Upstream operations waiting for the running one of the same key. A key is present while one of its operations
+     * runs, and it is removed when its queue is drained. The queues are only read and changed inside
+     * {@code compute} and {@code computeIfPresent}, which run atomically for each key.
+     */
+    private static final Map<String, Queue<Supplier<Mono<?>>>> PENDING_UPSTREAM = new ConcurrentHashMap<>();
+
+    /**
      * Runs the centralized operation in the background if the upstream rule allows it. Call it only after the local
      * operation completed without error.
+     * <p>
+     * The operations of one key run one at a time, in the order of the calls, so a write followed by an eviction
+     * reaches the centralized cache in that order. The next operation starts when the previous one completes,
+     * fails or is empty. Operations of different keys still run in parallel. The order only holds within one
+     * application instance. An operation that never completes holds back the later operations of its key, so the
+     * centralized client should have a command timeout.
      */
     static void upstream(RuleEvaluatorUseCase ruleEvaluatorUseCase, String key,
                          Supplier<Mono<?>> centralizedOperation) {
         Mono.fromCallable(() -> ruleEvaluatorUseCase.evalForUpstreamSync(key))
                 .filter(shouldSync -> shouldSync)
-                .flatMap(shouldSync -> Mono.defer(centralizedOperation).subscribeOn(ELASTIC_SCHEDULER))
+                .subscribe(shouldSync -> enqueueUpstream(key, centralizedOperation),
+                        error -> logFailure("upstream", key, error));
+    }
+
+    private static void enqueueUpstream(String key, Supplier<Mono<?>> centralizedOperation) {
+        AtomicBoolean idle = new AtomicBoolean();
+        PENDING_UPSTREAM.compute(key, (k, queue) -> {
+            if (queue == null) {
+                idle.set(true);
+                return new ArrayDeque<>();
+            }
+            queue.add(centralizedOperation);
+            return queue;
+        });
+        if (idle.get()) {
+            runUpstream(key, centralizedOperation);
+        }
+    }
+
+    private static void runUpstream(String key, Supplier<Mono<?>> centralizedOperation) {
+        Mono.defer(centralizedOperation)
+                .subscribeOn(ELASTIC_SCHEDULER)
+                .doFinally(signal -> runNextUpstream(key))
                 .subscribe(null, error -> logFailure("upstream", key, error));
+    }
+
+    private static void runNextUpstream(String key) {
+        AtomicReference<Supplier<Mono<?>>> next = new AtomicReference<>();
+        PENDING_UPSTREAM.computeIfPresent(key, (k, queue) -> {
+            next.set(queue.poll());
+            return next.get() == null ? null : queue;
+        });
+        if (next.get() != null) {
+            runUpstream(key, next.get());
+        }
+    }
+
+    /**
+     * Number of keys with an upstream operation running or waiting. Only for tests.
+     */
+    static int pendingUpstreamKeys() {
+        return PENDING_UPSTREAM.size();
     }
 
     /**

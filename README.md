@@ -348,6 +348,14 @@ When using the cache in hybrid mode (two tier cache), requests works as describe
    centralized cache.
 2. `EvictAll` operation it's performed on local and is not syncronized upstream.
 
+**Order of upstream syncs**
+
+1. Upstream syncs run in the background, after the local operation completes. The syncs of one key (the map key, or
+   the index key for sets) run one at a time, in the order of the calls, so a save followed by an evict reaches the
+   centralized cache in that order. Syncs of different keys still run in parallel.
+2. The order only holds within one application instance, and the caller's `Mono` still completes before the
+   centralized cache is updated.
+
 **Sync Rules**
 
 DoubleTierCache uses a collection of `SyncRule` to determine if upstream/downstream sync takes place.
