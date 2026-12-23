@@ -330,7 +330,6 @@ class DoubleTierObjectCacheUseCaseTest {
 
         when(memStash.setSave(anyString(), anyString(), any(Person.class), anyInt())).thenReturn(Mono.just(p));
         when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
-        when(redisStash.exists(anyString())).thenReturn(Mono.just(false));
         when(redisStash.setSave(anyString(), anyString(), any(Person.class), anyInt())).thenReturn(Mono.just(p));
 
         StepVerifier.create(cache.setSave("user:index", "pparker", p, 3600))
@@ -340,8 +339,8 @@ class DoubleTierObjectCacheUseCaseTest {
                 .verify();
 
         verify(memStash).setSave("user:index", "pparker", p, 3600);
-        verify(redisStash, timeout(1000)).exists("user:index");
         verify(redisStash, timeout(1000)).setSave("user:index", "pparker", p, 3600);
+        verify(redisStash, never()).exists(anyString());
     }
 
     @Test
@@ -367,7 +366,6 @@ class DoubleTierObjectCacheUseCaseTest {
 
         when(memStash.setSave(anyString(), anyString(), any(Person.class))).thenReturn(Mono.just(p));
         when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
-        when(redisStash.exists(anyString())).thenReturn(Mono.just(false));
         when(redisStash.setSave(anyString(), anyString(), any(Person.class))).thenReturn(Mono.just(p));
 
         StepVerifier.create(cache.setSave("user:index", "pparker", p))
@@ -377,8 +375,131 @@ class DoubleTierObjectCacheUseCaseTest {
                 .verify();
 
         verify(memStash).setSave("user:index", "pparker", p);
-        verify(redisStash, timeout(1000)).exists("user:index");
         verify(redisStash, timeout(1000)).setSave("user:index", "pparker", p);
+        verify(redisStash, never()).exists(anyString());
+    }
+
+    @Test
+    @DisplayName("Set save with TTL syncs every member upstream when the centralized set already exists")
+    void testSetSaveWithTtlSyncsMembersOfExistingCentralizedSet() {
+        Person mj = new Person();
+        mj.setName("Mary Jane");
+        when(memStash.setSave(anyString(), anyString(), any(Person.class), anyInt()))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(2)));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        // the set already exists in the centralized cache, created by this or another instance
+        lenient().when(redisStash.exists(anyString())).thenReturn(Mono.just(true));
+        when(redisStash.setSave(anyString(), anyString(), any(Person.class), anyInt()))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(2)));
+
+        StepVerifier.create(cache.setSave("user:index", "pparker", p, 3600))
+                .expectNext(p)
+                .verifyComplete();
+        StepVerifier.create(cache.setSave("user:index", "mjane", mj, 3600))
+                .expectNext(mj)
+                .verifyComplete();
+
+        verify(redisStash, timeout(1000)).setSave("user:index", "pparker", p, 3600);
+        verify(redisStash, timeout(1000)).setSave("user:index", "mjane", mj, 3600);
+    }
+
+    @Test
+    @DisplayName("Set save without TTL syncs every member upstream when the centralized set already exists")
+    void testSetSaveSyncsMembersOfExistingCentralizedSet() {
+        Person mj = new Person();
+        mj.setName("Mary Jane");
+        when(memStash.setSave(anyString(), anyString(), any(Person.class)))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(2)));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        lenient().when(redisStash.exists(anyString())).thenReturn(Mono.just(true));
+        when(redisStash.setSave(anyString(), anyString(), any(Person.class)))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(2)));
+
+        StepVerifier.create(cache.setSave("user:index", "pparker", p))
+                .expectNext(p)
+                .verifyComplete();
+        StepVerifier.create(cache.setSave("user:index", "mjane", mj))
+                .expectNext(mj)
+                .verifyComplete();
+
+        verify(redisStash, timeout(1000)).setSave("user:index", "pparker", p);
+        verify(redisStash, timeout(1000)).setSave("user:index", "mjane", mj);
+    }
+
+    @Test
+    @DisplayName("Set save syncs an updated member upstream, so both tiers keep the latest value")
+    void testSetSaveSyncsUpdatedMember() {
+        Person updated = new Person();
+        updated.setName("Peter B. Parker");
+        when(memStash.setSave(anyString(), anyString(), any(Person.class), anyInt()))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(2)));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        lenient().when(redisStash.exists(anyString())).thenReturn(Mono.just(true));
+        when(redisStash.setSave(anyString(), anyString(), any(Person.class), anyInt()))
+                .thenAnswer(invocation -> Mono.just(invocation.getArgument(2)));
+
+        StepVerifier.create(cache.setSave("user:index", "pparker", p, 3600))
+                .expectNext(p)
+                .verifyComplete();
+        verify(redisStash, timeout(1000)).setSave("user:index", "pparker", p, 3600);
+        StepVerifier.create(cache.setSave("user:index", "pparker", updated, 3600))
+                .expectNext(updated)
+                .verifyComplete();
+
+        verify(redisStash, timeout(1000)).setSave("user:index", "pparker", updated, 3600);
+    }
+
+    @Test
+    @DisplayName("Centralized set save error is logged without its message instead of being dropped")
+    void testCentralizedSetSaveErrorIsLogged() throws InterruptedException {
+        when(memStash.setSave(anyString(), anyString(), any(Person.class))).thenReturn(Mono.just(p));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        lenient().when(redisStash.exists(anyString())).thenReturn(Mono.just(false));
+        when(redisStash.setSave(anyString(), anyString(), any(Person.class)))
+                .thenReturn(Mono.error(new IllegalStateException("SECRET-DETAIL")));
+
+        try (SyncFailureCapture capture = new SyncFailureCapture("set-upsync-err")) {
+            StepVerifier.create(cache.setSave("set-upsync-err", "pparker", p))
+                    .expectNext(p)
+                    .verifyComplete();
+
+            assertTrue(capture.awaitLogged());
+            String message = capture.warnings().get(0);
+            assertTrue(message.contains("upstream"));
+            assertFalse(message.contains("SECRET-DETAIL"));
+            assertFalse(message.contains("set-upsync-err"));
+            assertTrue(capture.dropped().isEmpty());
+        }
+    }
+
+    @Test
+    @DisplayName("Save with TTL doesn't overwrite a key that already exists in the centralized cache")
+    void testSaveWithTtlKeepsExistingCentralizedKey() {
+        when(memStash.save(anyString(), any(Person.class), anyInt())).thenReturn(Mono.just(p));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(redisStash.exists(anyString())).thenReturn(Mono.just(true));
+
+        StepVerifier.create(cache.save("pparker", p, 60))
+                .expectNext(p)
+                .verifyComplete();
+
+        verify(redisStash, timeout(1000)).exists("pparker");
+        verify(redisStash, after(200).never()).save(anyString(), any(Person.class), anyInt());
+    }
+
+    @Test
+    @DisplayName("Save without TTL doesn't overwrite a key that already exists in the centralized cache")
+    void testSaveKeepsExistingCentralizedKey() {
+        when(memStash.save(anyString(), any(Person.class))).thenReturn(Mono.just(p));
+        when(ruleEvaluatorUseCase.evalForUpstreamSync(anyString())).thenReturn(true);
+        when(redisStash.exists(anyString())).thenReturn(Mono.just(true));
+
+        StepVerifier.create(cache.save("pparker", p))
+                .expectNext(p)
+                .verifyComplete();
+
+        verify(redisStash, timeout(1000)).exists("pparker");
+        verify(redisStash, after(200).never()).save(anyString(), any(Person.class));
     }
 
     @Test
