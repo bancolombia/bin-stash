@@ -2,6 +2,7 @@ package co.com.bancolombia.binstash.adapter.redis;
 
 import co.com.bancolombia.binstash.model.InvalidKeyException;
 import co.com.bancolombia.binstash.model.api.Stash;
+import io.lettuce.core.KeyScanCursor;
 import io.lettuce.core.KeyValue;
 import io.lettuce.core.ScanArgs;
 import io.lettuce.core.ScanCursor;
@@ -18,15 +19,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class RedisStash implements Stash {
 
     private static final String ERROR_KEY_MSG = "Caching key cannot be null";
-    private static final String INVALID_PATTERN_MSG = "Invalid pattern for keys";
 
     private static final int DEFAULT_PER_KEY_EXPIRATION_SECONDS = 300;
     static final int SET_GET_ALL_BATCH_SIZE = 500;
+    static final int SCAN_COUNT = 1000;
 
     private final RedisReactiveCommands<String, String> redisReactiveCommands;
 
@@ -56,37 +58,38 @@ public class RedisStash implements Stash {
         }
     }
 
+    /**
+     * Walks the whole keyspace with {@code SCAN} (see {@link #keys(String, int)}) instead of {@code KEYS}, which
+     * blocks the server until it has read every key.
+     */
     @Override
     public Mono<Set<String>> keySet() {
-        return redisReactiveCommands.keys("*").collectList()
-                .map(HashSet::new);
+        return scan("*", 0).collect(Collectors.toCollection(HashSet::new));
     }
 
+    /**
+     * Walks the keyspace with {@code SCAN}, asking for at most {@value #SCAN_COUNT} keys per call, and stops as soon
+     * as {@code limit} keys were emitted. {@code SCAN} may return a key more than once, so the result may hold
+     * duplicates. A {@code null} or blank pattern matches every key, like {@code *}.
+     */
     @Override
     public Flux<String> keys(String pattern, int limit) {
-        if (StringUtils.isBlank(pattern)) {
-            return Flux.error(new IllegalArgumentException(INVALID_PATTERN_MSG));
-        }
-        final ScanArgs scanArgs = new ScanArgs().match(pattern).limit(limit <= 0 ? Long.MAX_VALUE : limit);
-        final int[] emitted = {0};
-        return scanRecursive("0", scanArgs, emitted, limit);
+        return scan(StringUtils.isBlank(pattern) ? "*" : pattern, limit);
     }
 
-    private Flux<String> scanRecursive(String cursor, ScanArgs scanArgs, int[] emitted, int limit) {
-        return Flux.defer(() ->
-                redisReactiveCommands.scan(ScanCursor.of(cursor), scanArgs)
-                        .flatMapMany(scanResult -> {
-                            List<String> keys = scanResult.getKeys();
-                            emitted[0] += keys.size();
-                            Flux<String> currentBatch = Flux.fromIterable(keys);
-                            if (scanResult.isFinished() || emitted[0] >= limit) {
-                                return currentBatch;
-                            }
-                            return currentBatch.concatWith(
-                                    scanRecursive(scanResult.getCursor(), scanArgs, emitted, limit)
-                            );
-                        })
-        );
+    // expand walks the pages without nesting one subscriber per page, and there is no state shared between
+    // subscriptions. The next page is only read when the subscriber still requests keys.
+    private Flux<String> scan(String pattern, int limit) {
+        ScanArgs scanArgs = new ScanArgs().match(pattern).limit(limit > 0 ? Math.min(limit, SCAN_COUNT) : SCAN_COUNT);
+        Flux<String> scanned = scanPage("0", scanArgs)
+                .expand(page -> page.isFinished() ? Mono.empty() : scanPage(page.getCursor(), scanArgs))
+                .concatMapIterable(KeyScanCursor::getKeys);
+        return limit > 0 ? scanned.take(limit) : scanned;
+    }
+
+    // Deferred, so the SCAN of a page is only sent when the page is subscribed.
+    private Mono<KeyScanCursor<String>> scanPage(String cursor, ScanArgs scanArgs) {
+        return Mono.defer(() -> redisReactiveCommands.scan(ScanCursor.of(cursor), scanArgs));
     }
 
     @Override

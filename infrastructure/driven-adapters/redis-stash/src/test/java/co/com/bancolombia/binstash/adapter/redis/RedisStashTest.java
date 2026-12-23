@@ -214,6 +214,51 @@ class RedisStashTest {
     }
 
     @Test
+    @DisplayName("Should list keys across several SCAN pages and cap them at limit")
+    void testKeysAcrossScanPages() {
+        int count = 2500;
+        StepVerifier.create(stash.evictAll()).expectNext(true).verifyComplete();
+        StepVerifier.create(Flux.range(0, count)
+                        .concatMap(i -> stash.save("page:" + i, TEST_VALUE, 60))
+                        .then(stash.save("other", TEST_VALUE, 60)))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        StepVerifier.create(stash.keySet())
+                .expectNextMatches(keys -> keys.size() == count + 1 && keys.contains("page:0")
+                        && keys.contains("page:" + (count - 1)) && keys.contains("other"))
+                .verifyComplete();
+
+        StepVerifier.create(stash.keys("page:*", -1).collect(java.util.stream.Collectors.toSet()))
+                .expectNextMatches(keys -> keys.size() == count)
+                .verifyComplete();
+
+        for (int limit : new int[]{1, 5, 1500}) {
+            StepVerifier.create(stash.keys("page:*", limit).count())
+                    .expectNext((long) limit)
+                    .verifyComplete();
+        }
+    }
+
+    @Test
+    @DisplayName("Should treat a null or blank pattern as * and list every key")
+    void testKeysBlankPattern() {
+        StepVerifier.create(stash.evictAll()).expectNext(true).verifyComplete();
+        StepVerifier.create(stash.save("blank:1", TEST_VALUE, 60).then(stash.save("blank:2", TEST_VALUE, 60)))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        for (String pattern : new String[]{null, "", "  "}) {
+            StepVerifier.create(stash.keys(pattern, -1).collect(java.util.stream.Collectors.toSet()))
+                    .expectNext(Set.of("blank:1", "blank:2"))
+                    .verifyComplete();
+            StepVerifier.create(stash.keys(pattern, 1).count())
+                    .expectNext(1L)
+                    .verifyComplete();
+        }
+    }
+
+    @Test
     @DisplayName("Should now get keys given a pattern")
     void testKeysSearchEmpty() {
 

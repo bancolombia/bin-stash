@@ -9,21 +9,21 @@ import org.apache.commons.lang3.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.concurrent.ExecutionException;
+import java.util.stream.Collectors;
 
 public class ValkeyStash implements Stash, AutoCloseable {
 
     private static final String ERROR_KEY_MSG = "Caching key cannot be null";
-    private static final String INVALID_PATTERN_MSG = "Invalid pattern for keys";
 
     private static final int DEFAULT_PER_KEY_EXPIRATION_SECONDS = 300;
     private static final int SET_GET_ALL_MAX_CONCURRENCY = 32;
+    static final int SCAN_COUNT = 1000;
 
     private final GlideClient glideClient;
     private final int expireAfter;
@@ -142,56 +142,55 @@ public class ValkeyStash implements Stash, AutoCloseable {
 
     @Override
     public Mono<Set<String>> keySet() {
-        return Mono.fromFuture(() -> glideClient.keys("*"))
-                .map(keys -> {
-                    if (keys.length == 0) {
-                        return new HashSet<String>();
-                    }
-                    return new HashSet<>(Arrays.asList(keys));
-                });
+        // SCAN instead of KEYS, which blocks the server until it has read every key
+        return scan("*", 0).collect(Collectors.toCollection(HashSet::new));
     }
 
+    /**
+     * Walks the keyspace with {@code SCAN}, asking for at most {@value #SCAN_COUNT} keys per call, and stops as soon
+     * as {@code limit} keys were emitted. {@code SCAN} may return a key more than once, so the result may hold
+     * duplicates. A {@code null} or blank pattern matches every key, like {@code *}.
+     */
     @Override
     public Flux<String> keys(String pattern, int limit) {
-        if (StringUtils.isBlank(pattern)) {
-            return Flux.error(new IllegalArgumentException(INVALID_PATTERN_MSG));
-        }
+        return scan(StringUtils.isBlank(pattern) ? "*" : pattern, limit);
+    }
+
+    private Flux<String> scan(String pattern, int limit) {
         return Flux.defer(() -> {
             final ScanOptions scanOptions = ScanOptions.builder()
                     .matchPattern(pattern)
-                    .count(limit > 0 ? (long) limit : Long.MAX_VALUE)
+                    .count((long) (limit > 0 ? Math.min(limit, SCAN_COUNT) : SCAN_COUNT))
                     .build();
-            Flux<String> scanned = scanRecursive("0", scanOptions);
+            // expand walks the pages without nesting one subscriber per page. The next page is only read when the
+            // subscriber still requests keys.
+            Flux<String> scanned = scanPage("0", scanOptions)
+                    .expand(page -> page.isLast() ? Mono.empty() : scanPage(page.nextCursor(), scanOptions))
+                    .concatMapIterable(ScanPage::keys);
             return limit > 0 ? scanned.take(limit) : scanned;
         });
     }
 
-    private Flux<String> scanRecursive(String cursor, ScanOptions scanOptions) {
-        return Flux.defer(() ->
-                Mono.fromFuture(() -> glideClient.scan(cursor, scanOptions))
-                        .flatMapMany(scanResult -> {
-                            String nextCursor = String.valueOf(scanResult[0]);
-                            Object[] rawKeys = (Object[]) scanResult[1];
-
-                            List<String> keys = new ArrayList<>();
-                            if (rawKeys != null) {
-                                for (Object rawKey : rawKeys) {
-                                    if (rawKey != null) {
-                                        keys.add(rawKey.toString());
-                                    }
-                                }
+    private Mono<ScanPage> scanPage(String cursor, ScanOptions scanOptions) {
+        return Mono.fromFuture(() -> glideClient.scan(cursor, scanOptions))
+                .map(scanResult -> {
+                    Object[] rawKeys = (Object[]) scanResult[1];
+                    List<String> keys = new ArrayList<>();
+                    if (rawKeys != null) {
+                        for (Object rawKey : rawKeys) {
+                            if (rawKey != null) {
+                                keys.add(rawKey.toString());
                             }
+                        }
+                    }
+                    return new ScanPage(String.valueOf(scanResult[0]), keys);
+                });
+    }
 
-                            Flux<String> currentBatch = Flux.fromIterable(keys);
-                            boolean finished = "0".equals(nextCursor);
-                            if (finished) {
-                                return currentBatch;
-                            }
-                            return currentBatch.concatWith(
-                                    scanRecursive(nextCursor, scanOptions)
-                            );
-                        })
-        );
+    private record ScanPage(String nextCursor, List<String> keys) {
+        boolean isLast() {
+            return "0".equals(nextCursor);
+        }
     }
 
     @Override
