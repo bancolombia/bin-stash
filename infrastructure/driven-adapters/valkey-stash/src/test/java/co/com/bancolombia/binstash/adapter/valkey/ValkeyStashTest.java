@@ -6,6 +6,7 @@ import glide.api.models.commands.scan.ScanOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -13,16 +14,23 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -109,13 +117,53 @@ class ValkeyStashTest {
     }
 
     @Test
-    @DisplayName("Should get keyset")
+    @DisplayName("Should get keyset by walking every SCAN page instead of using KEYS")
     void testKeySet() {
-        when(glideClient.keys("*")).thenReturn(future(new String[]{"key2"}));
+        when(glideClient.scan(eq("0"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"42", new Object[]{"key1", "key2"}}));
+        when(glideClient.scan(eq("42"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"0", new Object[]{"key2", "key3"}}));
 
         StepVerifier.create(stash.keySet())
-                .expectNext(Set.of("key2"))
+                .expectNext(Set.of("key1", "key2", "key3"))
                 .verifyComplete();
+
+        verify(glideClient, never()).keys(anyString());
+    }
+
+    @Test
+    @DisplayName("Should get an empty keyset from an empty keyspace")
+    void testKeySetEmpty() {
+        when(glideClient.scan(eq("0"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"0", new Object[]{}}));
+
+        StepVerifier.create(stash.keySet())
+                .expectNext(Set.of())
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("Should ask SCAN for a bounded COUNT, also without a limit")
+    void testKeysScanCountIsBounded() {
+        List<ScanOptions> asked = new ArrayList<>();
+        when(glideClient.scan(eq("0"), any(ScanOptions.class))).thenAnswer(invocation -> {
+            asked.add(invocation.getArgument(1));
+            return future(new Object[]{"0", new Object[]{"key1"}});
+        });
+        int[] limits = {0, -1, Integer.MIN_VALUE, 1, 5, 999, 1000, 1001, Integer.MAX_VALUE};
+        long[] expected = {1000, 1000, 1000, 1, 5, 999, 1000, 1000, 1000};
+
+        for (int i = 0; i < limits.length; i++) {
+            asked.clear();
+            StepVerifier.create(stash.keys("k*", limits[i]))
+                    .expectNext("key1")
+                    .verifyComplete();
+            assertEquals(expected[i], asked.get(0).getCount(), "limit " + limits[i]);
+        }
+        StepVerifier.create(stash.keySet())
+                .expectNext(Set.of("key1"))
+                .verifyComplete();
+        assertEquals(1000L, asked.get(0).getCount(), "keySet");
     }
 
     @Test
@@ -150,6 +198,98 @@ class ValkeyStashTest {
 
         StepVerifier.create(stash.keys("k*", 4).collectList())
                 .expectNext(List.of("key1", "key2", "key3", "key4"))
+                .verifyComplete();
+    }
+
+    @Test
+    @DisplayName("Should stop scanning once limit keys were emitted")
+    void testKeysStopsScanningAtLimit() {
+        when(glideClient.scan(eq("0"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"42", new Object[]{"key1", "key2", "key3"}}));
+
+        StepVerifier.create(stash.keys("k*", 3).collectList())
+                .expectNext(List.of("key1", "key2", "key3"))
+                .verifyComplete();
+
+        verify(glideClient, never()).scan(eq("42"), any(ScanOptions.class));
+    }
+
+    @Test
+    @DisplayName("Should keep scanning across pages until limit keys were emitted, and not further")
+    void testKeysLimitSpansPages() {
+        when(glideClient.scan(eq("0"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"7", new Object[]{"a", "b"}}));
+        when(glideClient.scan(eq("7"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"9", new Object[]{}}));
+        when(glideClient.scan(eq("9"), any(ScanOptions.class)))
+                .thenReturn(future(new Object[]{"11", new Object[]{"c", "d"}}));
+
+        StepVerifier.create(stash.keys("*", 3).collectList())
+                .expectNext(List.of("a", "b", "c"))
+                .verifyComplete();
+
+        verify(glideClient, never()).scan(eq("11"), any(ScanOptions.class));
+    }
+
+    @Test
+    @DisplayName("Should not send the next SCAN once limit keys arrived, when pages complete on another thread")
+    void testKeysLimitWithAsyncPages() throws InterruptedException {
+        Executor later = CompletableFuture.delayedExecutor(20, TimeUnit.MILLISECONDS);
+        when(glideClient.scan(eq("0"), any(ScanOptions.class))).thenAnswer(invocation ->
+                CompletableFuture.supplyAsync(() -> new Object[]{"7", new Object[]{"a", "b"}}, later));
+        when(glideClient.scan(eq("7"), any(ScanOptions.class))).thenAnswer(invocation ->
+                CompletableFuture.supplyAsync(() -> new Object[]{"9", new Object[]{"c", "d"}}, later));
+
+        for (int limit : new int[]{2, 3, 4}) {
+            StepVerifier.create(stash.keys("*", limit).count())
+                    .expectNext((long) limit)
+                    .verifyComplete();
+        }
+        Thread.sleep(200);
+
+        verify(glideClient, times(3)).scan(eq("0"), any(ScanOptions.class));
+        // only the limits 3 and 4 need the second page
+        verify(glideClient, times(2)).scan(eq("7"), any(ScanOptions.class));
+        verify(glideClient, never()).scan(eq("9"), any(ScanOptions.class));
+    }
+
+    @Test
+    @DisplayName("Should not scan the whole keyspace for a subscriber that requests one key")
+    void testKeysReadsOnePageAhead() {
+        List<String> asked = new ArrayList<>();
+        when(glideClient.scan(any(String.class), any(ScanOptions.class))).thenAnswer(invocation -> {
+            int cursor = Integer.parseInt(invocation.getArgument(0));
+            asked.add(String.valueOf(cursor));
+            String next = cursor == 4 ? "0" : String.valueOf(cursor + 1);
+            return future(new Object[]{next, new Object[]{"key" + cursor + "a", "key" + cursor + "b"}});
+        });
+
+        for (Flux<String> keys : List.of(stash.keys("*", 0), stash.keys("*", 100))) {
+            asked.clear();
+            StepVerifier.create(keys, 1)
+                    .expectNext("key0a")
+                    .thenCancel()
+                    .verify();
+            assertTrue(asked.size() <= 2, asked.toString());
+        }
+    }
+
+    @Test
+    @DisplayName("Should walk many SCAN pages without overflowing the stack")
+    @Timeout(30)
+    void testKeysManyPages() {
+        int count = 20_000;
+        when(glideClient.scan(any(String.class), any(ScanOptions.class))).thenAnswer(invocation -> {
+            int cursor = Integer.parseInt(invocation.getArgument(0));
+            String next = cursor == count - 1 ? "0" : String.valueOf(cursor + 1);
+            return future(new Object[]{next, new Object[]{"key" + cursor}});
+        });
+
+        StepVerifier.create(stash.keys("k*", 0).count())
+                .expectNext((long) count)
+                .verifyComplete();
+        StepVerifier.create(stash.keySet().map(Set::size))
+                .expectNext(count)
                 .verifyComplete();
     }
 
