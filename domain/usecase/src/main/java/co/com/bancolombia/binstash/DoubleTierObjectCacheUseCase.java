@@ -78,22 +78,20 @@ public class DoubleTierObjectCacheUseCase<T> implements ObjectCache<T> {
         return localCache.evictAll();
     }
 
+    // Unlike save, every member is synced: adding a member to a set is idempotent, and checking whether the set exists
+    // would skip all the members after the first one.
     @Override
     public Mono<T> setSave(String indexKey, String key, T value, int ttl) {
         return localCache.setSave(indexKey, key, value, ttl)
                 .doOnSuccess(saved -> HybridSync.upstream(ruleEvaluatorUseCase, indexKey,
-                        () -> centralizedCache.exists(indexKey)
-                                .filter(elementExistsInDistCache -> !elementExistsInDistCache)
-                                .flatMap(absent -> centralizedCache.setSave(indexKey, key, value, ttl))));
+                        () -> centralizedCache.setSave(indexKey, key, value, ttl)));
     }
 
     @Override
     public Mono<T> setSave(String indexKey, String key, T value) {
         return localCache.setSave(indexKey, key, value)
                 .doOnSuccess(saved -> HybridSync.upstream(ruleEvaluatorUseCase, indexKey,
-                        () -> centralizedCache.exists(indexKey)
-                                .filter(elementExistsInDistCache -> !elementExistsInDistCache)
-                                .flatMap(absent -> centralizedCache.setSave(indexKey, key, value))));
+                        () -> centralizedCache.setSave(indexKey, key, value)));
     }
 
     @Override

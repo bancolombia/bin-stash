@@ -341,6 +341,9 @@ When using the cache in hybrid mode (two tier cache), requests works as describe
 
 1. Writes are performed in local cache, and if upstream sync is allowed, bin-stash tries to write key-value in the
    centralized cache, given this key doesn't previously exists.
+2. Sets (`setSave`) are the exception: every member is written to the centralized cache, even if the set already
+   exists there, so a member added later reaches the other instances. Saving a member that already exists replaces
+   its value in both tiers.
 
 **EVICT operation**
 
