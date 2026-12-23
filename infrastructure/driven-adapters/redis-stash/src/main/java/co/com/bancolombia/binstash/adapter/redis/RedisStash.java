@@ -25,7 +25,6 @@ import java.util.stream.Collectors;
 public class RedisStash implements Stash {
 
     private static final String ERROR_KEY_MSG = "Caching key cannot be null";
-    private static final String INVALID_PATTERN_MSG = "Invalid pattern for keys";
 
     private static final int DEFAULT_PER_KEY_EXPIRATION_SECONDS = 300;
     static final int SET_GET_ALL_BATCH_SIZE = 500;
@@ -71,14 +70,11 @@ public class RedisStash implements Stash {
     /**
      * Walks the keyspace with {@code SCAN}, asking for at most {@value #SCAN_COUNT} keys per call, and stops as soon
      * as {@code limit} keys were emitted. {@code SCAN} may return a key more than once, so the result may hold
-     * duplicates.
+     * duplicates. A {@code null} or blank pattern matches every key, like {@code *}.
      */
     @Override
     public Flux<String> keys(String pattern, int limit) {
-        if (StringUtils.isBlank(pattern)) {
-            return Flux.error(new IllegalArgumentException(INVALID_PATTERN_MSG));
-        }
-        return scan(pattern, limit);
+        return scan(StringUtils.isBlank(pattern) ? "*" : pattern, limit);
     }
 
     // expand walks the pages without nesting one subscriber per page, and there is no state shared between

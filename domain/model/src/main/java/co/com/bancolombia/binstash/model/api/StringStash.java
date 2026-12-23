@@ -42,7 +42,8 @@ public interface StringStash {
 
     /**
      * Gets a set of keys currently stored that match a given a pattern.
-     * @param pattern Redis-style glob to match keys against ({@code *}, {@code ?}, {@code [abc]}, {@code [^a]}, {@code [a-z]}, and backslash escapes)
+     * @param pattern Redis-style glob to match keys against ({@code *}, {@code ?}, {@code [abc]}, {@code [^a]}, {@code [a-z]}, and backslash escapes).
+     *                A {@code null} or blank pattern matches every key, like {@code *}.
      * @param limit maximum number of keys to return. If equal or less than 0, no limit is applied.
      *              The limit is a hint, and the actual number of keys returned could be more or less than the limit,
      *              depending on the concrete service implementation or backend service (eg. Redis).

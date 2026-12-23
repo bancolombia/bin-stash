@@ -252,16 +252,33 @@ class RedisStashKeyListingTest {
     }
 
     @Test
-    @DisplayName("keys rejects a blank or null pattern without scanning")
-    void blankPattern() {
-        RedisStash stash = new RedisStash(redisReactiveCommands, 1);
+    @DisplayName("keys treats a null or blank pattern as * and scans every key")
+    void blankPatternMatchesEveryKey() {
+        pages(page("7", "a"), page("0", "b"));
+        RedisStash stash = stash();
 
-        for (String pattern : new String[]{null, "", "  "}) {
-            StepVerifier.create(stash.keys(pattern, 5))
-                    .expectErrorMessage("Invalid pattern for keys")
-                    .verify();
+        for (String pattern : new String[]{null, "", "  ", "\t"}) {
+            askedArgs.clear();
+            StepVerifier.create(stash.keys(pattern, 0).collectList())
+                    .expectNext(List.of("a", "b"))
+                    .verifyComplete();
+            assertEquals("MATCH * COUNT " + SCAN_COUNT, askedArgs.get(0), "pattern " + pattern);
+            StepVerifier.create(stash.keys(pattern, 1).collectList())
+                    .expectNext(List.of("a"))
+                    .verifyComplete();
         }
-        verify(redisReactiveCommands, never()).scan(any(ScanCursor.class), any(ScanArgs.class));
+    }
+
+    @Test
+    @DisplayName("keys sends a pattern with spaces around it as written")
+    void paddedPatternIsNotBlank() {
+        pages(page("0"));
+        RedisStash stash = stash();
+
+        StepVerifier.create(stash.keys(" k* ", 0))
+                .verifyComplete();
+
+        assertEquals("MATCH  k*  COUNT " + SCAN_COUNT, askedArgs.get(0));
     }
 
     @Test

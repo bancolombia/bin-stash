@@ -294,11 +294,39 @@ class ValkeyStashTest {
     }
 
     @Test
-    @DisplayName("Should reject blank pattern when scanning keys")
-    void testKeysSearchWithInvalidPattern() {
-        StepVerifier.create(stash.keys("  ", 5))
-                .expectErrorMessage("Invalid pattern for keys")
-                .verify();
+    @DisplayName("Should treat a null or blank pattern as * when scanning keys")
+    void testKeysSearchWithBlankPattern() {
+        List<ScanOptions> asked = new ArrayList<>();
+        when(glideClient.scan(eq("0"), any(ScanOptions.class))).thenAnswer(invocation -> {
+            asked.add(invocation.getArgument(1));
+            return future(new Object[]{"0", new Object[]{"key1", "key2"}});
+        });
+
+        for (String pattern : new String[]{null, "", "  ", "\t"}) {
+            asked.clear();
+            StepVerifier.create(stash.keys(pattern, 0).collectList())
+                    .expectNext(List.of("key1", "key2"))
+                    .verifyComplete();
+            assertEquals("*", asked.get(0).getMatchPattern().getString(), "pattern " + pattern);
+            StepVerifier.create(stash.keys(pattern, 1).collectList())
+                    .expectNext(List.of("key1"))
+                    .verifyComplete();
+        }
+    }
+
+    @Test
+    @DisplayName("Should send a pattern with spaces around it as written")
+    void testKeysSearchWithPaddedPattern() {
+        List<ScanOptions> asked = new ArrayList<>();
+        when(glideClient.scan(eq("0"), any(ScanOptions.class))).thenAnswer(invocation -> {
+            asked.add(invocation.getArgument(1));
+            return future(new Object[]{"0", new Object[]{}});
+        });
+
+        StepVerifier.create(stash.keys(" k* ", 0))
+                .verifyComplete();
+
+        assertEquals(" k* ", asked.get(0).getMatchPattern().getString());
     }
 
     @Test

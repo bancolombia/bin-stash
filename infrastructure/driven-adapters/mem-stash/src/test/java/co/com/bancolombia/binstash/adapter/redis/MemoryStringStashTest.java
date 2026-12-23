@@ -231,6 +231,26 @@ class MemoryStringStashTest {
     }
 
     @Test
+    @DisplayName("Should treat a null or blank pattern as * and match every key")
+    void testGetKeysBlankPattern() {
+        StepVerifier.create(stash.save("k1", TEST_VALUE).then(stash.save("k2", TEST_VALUE)))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        for (String pattern : new String[]{null, "", "  ", "\t"}) {
+            StepVerifier.create(stash.keys(pattern, 0).collect(java.util.stream.Collectors.toSet()))
+                    .expectNext(Set.of("k1", "k2"))
+                    .verifyComplete();
+            StepVerifier.create(stash.keys(pattern, 1).count())
+                    .expectNext(1L)
+                    .verifyComplete();
+        }
+        // a pattern with spaces around it isn't blank, so it is matched as written
+        StepVerifier.create(stash.keys(" k1", 0))
+                .verifyComplete();
+    }
+
+    @Test
     @DisplayName("Should not get keys given a pattern")
     void testGetKeysPatternMiss() {
         stash.save(TEST_KEY, TEST_VALUE).subscribe();

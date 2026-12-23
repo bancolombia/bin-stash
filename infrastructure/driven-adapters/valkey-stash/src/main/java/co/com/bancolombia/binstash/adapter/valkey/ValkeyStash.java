@@ -20,7 +20,6 @@ import java.util.stream.Collectors;
 public class ValkeyStash implements Stash, AutoCloseable {
 
     private static final String ERROR_KEY_MSG = "Caching key cannot be null";
-    private static final String INVALID_PATTERN_MSG = "Invalid pattern for keys";
 
     private static final int DEFAULT_PER_KEY_EXPIRATION_SECONDS = 300;
     private static final int SET_GET_ALL_MAX_CONCURRENCY = 32;
@@ -150,14 +149,11 @@ public class ValkeyStash implements Stash, AutoCloseable {
     /**
      * Walks the keyspace with {@code SCAN}, asking for at most {@value #SCAN_COUNT} keys per call, and stops as soon
      * as {@code limit} keys were emitted. {@code SCAN} may return a key more than once, so the result may hold
-     * duplicates.
+     * duplicates. A {@code null} or blank pattern matches every key, like {@code *}.
      */
     @Override
     public Flux<String> keys(String pattern, int limit) {
-        if (StringUtils.isBlank(pattern)) {
-            return Flux.error(new IllegalArgumentException(INVALID_PATTERN_MSG));
-        }
-        return scan(pattern, limit);
+        return scan(StringUtils.isBlank(pattern) ? "*" : pattern, limit);
     }
 
     private Flux<String> scan(String pattern, int limit) {

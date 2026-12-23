@@ -73,7 +73,7 @@ public interface HashStash {
 
     /**
      * Gets a set of keys currently stored that match a given a pattern.
-     * @param pattern pattern to match keys against
+     * @param pattern pattern to match keys against. A {@code null} or blank pattern matches every key, like {@code *}.
      * @param limit maximum number of keys to return
      * @return Set o f keys
      */
